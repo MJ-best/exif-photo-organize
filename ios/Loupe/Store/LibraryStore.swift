@@ -177,6 +177,8 @@ final class LibraryStore {
     // MARK: - Lifecycle (Apple `0xdead10cc`, Background Assertions & Memory Protection)
 
     func bootstrap() async {
+        exporter.cleanupOrphanedTempDirectories()
+
         if let existing = engine {
             await configureAndLoad(engine: existing, external: false, name: "LOUPE", sampleMode: false)
             evaluateFirstRunOnboarding()
@@ -837,20 +839,33 @@ final class LibraryStore {
 
     // MARK: - Selection
 
+    func enterSelectionMode() {
+        guard !visibleIDs.isEmpty else { return }
+        isSelectionMode = true
+    }
+
     func toggleSelection(id: Int64) {
         if selectedIDs.contains(id) {
             selectedIDs.remove(id)
         } else {
             selectedIDs.insert(id)
         }
-        if selectedIDs.isEmpty {
-            isSelectionMode = false
-        }
+    }
+
+    func applySelection(_ next: Set<Int64>) {
+        guard selectedIDs != next else { return }
+        selectedIDs = next
     }
 
     func selectAllVisible() {
         selectedIDs = Set(visibleIDs)
         isSelectionMode = !selectedIDs.isEmpty
+    }
+
+    /// Empties selection while keeping selection mode active so users can immediately drag-select
+    /// a fresh range without tapping "선택" again.
+    func deselectAll() {
+        selectedIDs.removeAll()
     }
 
     func clearSelection() {
@@ -950,6 +965,16 @@ final class LibraryStore {
 
     func openExport(for ids: [Int64]) {
         exporter.open(for: ids)
+    }
+
+    /// Defers opening the export sheet briefly when triggered from another modal sheet (such as
+    /// the iPhone viewer inspector sheet) so UIKit finishes dismissing the first sheet first.
+    func openExportAfterSheetDismiss(for ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            self?.exporter.open(for: ids)
+        }
     }
 
     // MARK: - Non-Destructive Library Trash

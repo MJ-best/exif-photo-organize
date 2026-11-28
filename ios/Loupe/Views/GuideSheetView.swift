@@ -37,7 +37,9 @@ struct GuideSheetView: View {
                     guideBullet("3", "EXIF 날짜별로 복사되며 RAW+JPEG는 한 장으로 묶이고, 이미 가져온 사진은 자동으로 건너뜁니다.")
                 }
 
-                Section("3. 뷰어 제스처") {
+                Section("3. 그리드 · 뷰어 제스처") {
+                    shortcutRow("선택 → 옆으로 밀어 드래그", "여러 장 한 번에 선택 · 해제")
+                    shortcutRow("사진 길게 누른 채 드래그", "바로 여러 장 선택 시작")
                     shortcutRow("↑ 위로 밀기", "픽 (A컷으로 표시)")
                     shortcutRow("↓ 아래로 밀기", "거절 (B컷으로 표시)")
                     shortcutRow("← → 좌우로 밀기", "이전 · 다음 사진 이동")

@@ -28,6 +28,8 @@
     <true/>
     <key>UIFileSharingEnabled</key>
     <true/>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>고른 사진을 iPhone 및 iPad 사진 앱(앨범)에 저장하기 위해 필요합니다.</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

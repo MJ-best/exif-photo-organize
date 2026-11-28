@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// LOUPE's signature Cream (light) and Cocoa (dark) palettes, matching desktop and Android tokens.
 struct LoupePalette: Sendable {
@@ -120,5 +121,23 @@ enum LoupeFormat {
 
     static func count(_ value: Int) -> String {
         NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
+    }
+}
+
+@MainActor
+enum LoupeHaptics {
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let impactGenerator = UIImpactFeedbackGenerator(style: .medium)
+
+    static func prepareSelection() {
+        selectionGenerator.prepare()
+    }
+
+    static func selection() {
+        selectionGenerator.selectionChanged()
+    }
+
+    static func impact() {
+        impactGenerator.impactOccurred()
     }
 }
