@@ -89,6 +89,8 @@ pub struct Config {
     pub works_mode: photoorg_core::works::GatherMode,
     /// 작품 폴더: one subfolder per theme.
     pub works_by_theme: bool,
+    /// Show the 4-step culling workflow tutorial guide strip on the initial library screen.
+    pub show_cull_guide: bool,
 }
 
 impl Default for Config {
@@ -122,6 +124,7 @@ impl Default for Config {
             hide_sent: false,
             works_mode: Default::default(),
             works_by_theme: true,
+            show_cull_guide: true,
         }
     }
 }
@@ -190,5 +193,13 @@ mod tests {
         light.migrate();
         assert_eq!(light.theme, ThemePref::Light);
         assert_eq!(Config::default().theme, ThemePref::Cream);
+    }
+
+    #[test]
+    fn cull_guide_defaults_on_and_respects_dismissal() {
+        let old: Config = serde_json::from_str(r#"{"tile_size":150.0}"#).unwrap();
+        assert!(old.show_cull_guide);
+        let hidden: Config = serde_json::from_str(r#"{"show_cull_guide":false}"#).unwrap();
+        assert!(!hidden.show_cull_guide);
     }
 }

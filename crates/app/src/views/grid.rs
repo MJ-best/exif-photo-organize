@@ -128,32 +128,88 @@ impl PhotoApp {
 
     fn empty_state(&mut self, ui: &mut Ui) {
         let pal = self.pal;
+        let total = self.lib.as_ref().map(|s| s.index.assets.len()).unwrap_or(0);
+        if total == 0 {
+            let r = ui.available_rect_before_wrap();
+            let card_w = 640.0_f32.min(r.width() - 32.0).max(280.0);
+            let pad = 22.0;
+            let inner_w = (card_w - pad * 2.0).max(236.0);
+            let guide_h = if inner_w >= 540.0 { 122.0 } else { 216.0 };
+            let est_h = 260.0 + guide_h;
+            let slack = ((r.height() - est_h) / 2.0).max(16.0);
+            let mut pick_folder = false;
+            egui::ScrollArea::vertical()
+                .id_salt("empty-library-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_min_size(vec2(r.width(), r.height()));
+                    ui.add_space(slack);
+                    ui.vertical_centered(|ui| {
+                        egui::Frame::new()
+                            .fill(pal.panel_bg)
+                            .corner_radius(16.0)
+                            .inner_margin(egui::Margin::same(pad as i8))
+                            .stroke(Stroke::new(1.0, pal.separator))
+                            .show(ui, |ui| {
+                                ui.set_width(inner_w);
+                                ui.vertical_centered(|ui| {
+                                    let (ir, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
+                                    crate::icon::paint_mascot(ui.ctx(), ui.painter(), ir);
+                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new("아직 가져온 사진이 없습니다").font(bold(18.0)));
+                                    ui.add_space(3.0);
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "SD 카드를 꽂거나 폴더에서 사진을 가져오면 아래 순서대로 빠르게 셀렉할 수 있어요.",
+                                        )
+                                        .font(font(12.5))
+                                        .color(pal.text2),
+                                    );
+                                    ui.add_space(12.0);
+                                    if widgets::primary_button(ui, "폴더에서 가져오기…", &pal, true).clicked() {
+                                        pick_folder = true;
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "SD 카드를 꽂으면 왼쪽 ‘가져오기’ 아래에 나타나고 가져오기 화면이 열립니다.",
+                                        )
+                                        .font(font(11.0))
+                                        .color(pal.text3),
+                                    );
+                                });
+                                ui.add_space(16.0);
+                                self.guide_flow_cards(ui, inner_w, false);
+                            });
+                    });
+                    ui.add_space(20.0);
+                });
+            if pick_folder {
+                self.pick_import_folder();
+            }
+            return;
+        }
         let r = ui.available_rect_before_wrap();
         let c = r.center();
         let p = ui.painter();
         crate::icon::paint_mascot(ui.ctx(), p, Rect::from_center_size(c - vec2(0.0, 62.0), egui::Vec2::splat(96.0)));
-        let total = self.lib.as_ref().map(|s| s.index.assets.len()).unwrap_or(0);
         use photoorg_core::filter::CullFilter;
-        let (t, s) = if total == 0 {
-            ("사진이 없습니다", "SD 카드를 연결하거나 왼쪽의 ‘폴더에서 가져오기…’를 사용하세요.")
-        } else {
-            match self.filter.cull {
-                CullFilter::Candidates(_) if self.analysis_job.is_some() => {
-                    ("사진을 살펴보는 중이에요", "분석이 끝나는 대로 B컷 후보가 여기에 모입니다.")
-                }
-                CullFilter::Candidates(_) => {
-                    ("B컷 후보가 없습니다", "기준을 넘는 사진이 없어요. 기준을 낮추면 더 찾아봅니다.")
-                }
-                CullFilter::Keepers(_) if self.analysis_job.is_some() => {
-                    ("사진을 살펴보는 중이에요", "분석이 끝나는 대로 A컷 후보가 여기에 모입니다.")
-                }
-                CullFilter::Keepers(_) => {
-                    ("A컷 후보가 없습니다", "잘 나온 사진은 모두 골랐어요. 기준을 넓히면 더 찾아봅니다.")
-                }
-                CullFilter::Rejected => ("거절한 사진이 없습니다", "X 키로 B컷을 거절하면 여기에 모입니다."),
-                CullFilter::Picked => ("고른 사진이 없습니다", "P 키로 A컷을 고르면 여기에 모입니다."),
-                _ => ("일치하는 사진이 없습니다", "필터를 바꾸거나 지워 보세요."),
+        let (t, s) = match self.filter.cull {
+            CullFilter::Candidates(_) if self.analysis_job.is_some() => {
+                ("사진을 살펴보는 중이에요", "분석이 끝나는 대로 B컷 후보가 여기에 모입니다.")
             }
+            CullFilter::Candidates(_) => {
+                ("B컷 후보가 없습니다", "기준을 넘는 사진이 없어요. 기준을 낮추면 더 찾아봅니다.")
+            }
+            CullFilter::Keepers(_) if self.analysis_job.is_some() => {
+                ("사진을 살펴보는 중이에요", "분석이 끝나는 대로 A컷 후보가 여기에 모입니다.")
+            }
+            CullFilter::Keepers(_) => {
+                ("A컷 후보가 없습니다", "잘 나온 사진은 모두 골랐어요. 기준을 넓히면 더 찾아봅니다.")
+            }
+            CullFilter::Rejected => ("거절한 사진이 없습니다", "X 키로 B컷을 거절하면 여기에 모입니다."),
+            CullFilter::Picked => ("고른 사진이 없습니다", "P 키로 A컷을 고르면 여기에 모입니다."),
+            _ => ("일치하는 사진이 없습니다", "필터를 바꾸거나 지워 보세요."),
         };
         p.text(c + vec2(0.0, 6.0), Align2::CENTER_CENTER, t, bold(18.0), pal.text2);
         p.text(c + vec2(0.0, 32.0), Align2::CENTER_CENTER, s, font(13.0), pal.text3);

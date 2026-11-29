@@ -495,8 +495,22 @@ impl PhotoApp {
         if gresp.clicked() {
             self.settings_open = true;
         }
+        let help = Rect::from_center_size(pos2(gear.left() - 16.0, row.center().y), Vec2::splat(28.0));
+        let hresp = ui
+            .interact(help, ui.scope_id().with("guide-help"), Sense::click())
+            .on_hover_text("사진 셀렉 순서 튜토리얼 가이드");
+        if self.guide_open {
+            p.rect_filled(help, 6.0, pal.sidebar_sel);
+        } else if hresp.hovered() {
+            p.rect_filled(help, 6.0, pal.hover);
+        }
+        widgets::paint_icon(&p, help.shrink(6.0), Icon::Help, if self.guide_open { pal.accent } else { pal.text2 });
+        if hresp.clicked() {
+            let step = crate::app_guide::GuideProgress::from_lib(self.lib.as_ref()).suggested_step();
+            self.open_guide(step);
+        }
         let lresp = ui.interact(
-            Rect::from_min_max(row.min, pos2(gear.left() - 4.0, row.max.y)),
+            Rect::from_min_max(row.min, pos2(help.left() - 4.0, row.max.y)),
             ui.scope_id().with("libname"),
             Sense::click(),
         );
@@ -504,13 +518,11 @@ impl PhotoApp {
             Some(st) => (st.lib.name(), st.lib.root.display().to_string()),
             None => ("라이브러리 없음".to_string(), "클릭하여 선택".to_string()),
         };
-        p.text(pos2(row.left() + 8.0, row.top() + 12.0), Align2::LEFT_CENTER, &name, bold(12.0), pal.text);
+        let clip = Rect::from_min_max(row.min, pos2(help.left() - 6.0, row.max.y));
+        let ng = p.layout_no_wrap(name, bold(12.0), pal.text);
+        p.with_clip_rect(clip).galley(pos2(row.left() + 8.0, row.top() + 5.0), ng, pal.text);
         let g = p.layout_no_wrap(path.clone(), font(10.5), pal.text3);
-        p.with_clip_rect(Rect::from_min_max(row.min, pos2(gear.left() - 6.0, row.max.y))).galley(
-            pos2(row.left() + 8.0, row.top() + 22.0),
-            g,
-            pal.text3,
-        );
+        p.with_clip_rect(clip).galley(pos2(row.left() + 8.0, row.top() + 22.0), g, pal.text3);
         if lresp.on_hover_text(format!("{path}\n클릭하여 라이브러리 변경")).clicked() {
             self.choose_library(&ctx);
         }

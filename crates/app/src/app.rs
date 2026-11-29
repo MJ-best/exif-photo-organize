@@ -182,7 +182,7 @@ pub struct ImportSession {
     pub result: Option<ImportSummary>,
     pub thumbs: Option<ImageCache<usize>>,
     pub hide_imported: bool,
-    pub selected: BTreeSet<usize>,
+    pub sel: crate::views::import::ImportSelection,
     pub warnings: Vec<String>,
     /// Visible group indices (after hide_imported), in display order.
     pub visible: Vec<usize>,
@@ -242,6 +242,9 @@ pub struct PhotoApp {
     pub import: Option<ImportSession>,
     pub show_filters: bool,
     pub settings_open: bool,
+    /// 4-step culling workflow tutorial guide modal state.
+    pub guide_open: bool,
+    pub guide_step: usize,
     pub toasts: Vec<Toast>,
     pub hud: Option<(Hud, f64)>,
     pub grid_layout: Option<GridLayout>,
@@ -333,6 +336,8 @@ impl PhotoApp {
             import: None,
             show_filters: false,
             settings_open: false,
+            guide_open: false,
+            guide_step: 0,
             toasts: Vec::new(),
             hud: None,
             grid_layout: None,
@@ -838,7 +843,7 @@ impl PhotoApp {
             result: None,
             thumbs: None,
             hide_imported: false,
-            selected: BTreeSet::new(),
+            sel: Default::default(),
             warnings: Vec::new(),
             visible: Vec::new(),
         });
@@ -865,8 +870,8 @@ impl PhotoApp {
         let Some(sess) = &mut self.import else { return };
         let Some(scan) = sess.scan.clone() else { return };
         let mut scan: ScanResult = (*scan).clone();
-        if only_selected && !sess.selected.is_empty() {
-            let sel = &sess.selected;
+        if only_selected && !sess.sel.is_empty() {
+            let sel = &sess.sel.ids;
             scan.groups =
                 scan.groups.into_iter().enumerate().filter(|(i, _)| sel.contains(i)).map(|(_, g)| g).collect();
         }
@@ -1110,7 +1115,7 @@ impl PhotoApp {
                     sess.summary = Some(s.summary(self.cfg.import.include_videos));
                     sess.scan = Some(Arc::new(s));
                 }
-                sess.selected.clear();
+                sess.sel.clear();
                 let eject = self.cfg.eject_after_import && !failed;
                 let vol = sess.volume.clone();
                 self.toast(msg, failed);
@@ -1145,9 +1150,36 @@ impl PhotoApp {
     fn handle_keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input()
             || self.settings_open
+            || self.guide_open
             || self.delete.dialog.is_some()
             || self.access_request.is_some()
         {
+            return;
+        }
+        if self.view == MainView::Import {
+            if let Some(sess) = &mut self.import {
+                if matches!(sess.phase, ImportPhase::Ready | ImportPhase::Done) {
+                    let (mut select_all, mut esc) = (false, false);
+                    ctx.input(|i| {
+                        for e in &i.events {
+                            if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
+                                if *key == Key::A && modifiers.command {
+                                    select_all = true;
+                                } else if *key == Key::Escape {
+                                    esc = true;
+                                }
+                            }
+                        }
+                    });
+                    if select_all {
+                        if let Some(scan) = &sess.scan {
+                            sess.sel.select_all(&sess.visible, |i| !scan.groups[i].is_imported());
+                        }
+                    } else if esc && !sess.sel.is_empty() {
+                        sess.sel.clear();
+                    }
+                }
+            }
             return;
         }
         if self.view != MainView::Library || self.lib.is_none() {

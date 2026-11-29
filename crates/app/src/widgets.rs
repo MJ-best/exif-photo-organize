@@ -50,6 +50,8 @@ pub enum Icon {
     Thirds,
     /// Crop / straighten: two crossing corners.
     Crop,
+    /// Help / tutorial guide (question mark in a circle).
+    Help,
 }
 
 /// Paint an icon centred in `rect` (designed on a 16×16 grid).
@@ -130,6 +132,10 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             p.circle_stroke(c, 6.5 * s, st);
             p.circle_filled(at(8.0, 4.8), 1.0 * s, color);
             line(&[(8.0, 7.0), (8.0, 11.8)]);
+        }
+        Icon::Help => {
+            p.circle_stroke(c, 6.5 * s, st);
+            p.text(at(8.0, 8.2), Align2::CENTER_CENTER, "?", bold(9.5 * s), color);
         }
         Icon::Filter => {
             line(&[(1.5, 3.0), (14.5, 3.0), (9.5, 8.5), (9.5, 13.5), (6.5, 12.0), (6.5, 8.5), (1.5, 3.0)]);
