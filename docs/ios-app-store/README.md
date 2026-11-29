@@ -117,17 +117,23 @@ iOS / iPadOS 앱스토어용 `.ipa` 패키징에는 macOS + Xcode 16+ 서명 환
    - (선택) 수동 프로비저닝 프로필을 쓰려면 Apple Developer 에서 `io.github.mj-best.loupe` 용 **iOS App Store Connect** 배포 프로필(`.mobileprovision`)을 받아 base64 로 GitHub 시크릿 `IOS_PROVISIONING_PROFILE` 에 넣습니다. 비워 두면 기존 `MAS_APP_CERT_P12` + `ASC_*` API 키로 Xcode 자동 배포 서명을 시도합니다.
 2. 업로드 뒤 15–30분 후 App Store Connect(TestFlight / App Store 버전)에서 빌드를 선택하고 [listing.md](listing.md) · [privacy.md](privacy.md) 내용을 채워 제출합니다.
 
-### Mac 에서 직접 빌드 / 드라이런
+### Mac 에서 직접 빌드 / Transporter 업로드 / 드라이런
 ```bash
-# 인증서 없이 Release arm64 아카이브 + ITMS 사전 점검만 실행
-ios/Scripts/ios-appstore.sh --dry-run
+# 로컬 Mac 에 로그인된 Xcode 계정으로 바로 .ipa 생성 후 Transporter 열기 (.mobileprovision · .p8 불필요)
+./ios/Scripts/ios-appstore.sh --transporter
 
-# 서명된 .ipa 생성 및 App Store Connect 업로드
+# 이미 Rust 라이브러리를 빌드해 둔 상태에서 빠르게 다시 .ipa 만 만들기
+./ios/Scripts/ios-appstore.sh --skip-rust --transporter
+
+# 인증서 없이 Release arm64 아카이브 + ITMS 사전 점검만 실행
+./ios/Scripts/ios-appstore.sh --dry-run
+
+# (선택) 수동 프로필 · API 키로 자동 업로드
 TEAM_ID=ABCDE12345 \
 BUNDLE_ID=io.github.mj-best.loupe \
 PROFILE=~/Downloads/LOUPE_iOS_AppStore.mobileprovision \
 ASC_KEY_ID=... ASC_ISSUER_ID=... \
-ios/Scripts/ios-appstore.sh --upload
+./ios/Scripts/ios-appstore.sh --upload
 ```
 
 ---

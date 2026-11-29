@@ -789,3 +789,21 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 - **남은 점**
   - macOS 실기에서 SD 카드를 꽂아 `Shift+클릭` 및 `⌘A` 체감과 트랙패드/타이틀바 여백을 한 번 더 확인하면 좋습니다.
 
+### iOS · iPadOS: 로컬 Mac Xcode 자동 서명(`.ipa` · Transporter) 지원 (11-29)
+
+- **피드백**
+  - 로컬 Mac에서 Transporter용 `.ipa` 를 만들려다 `PROFILE` 경로 불일치·미보유 오류를 겪은 뒤: `"하라는대로하는데 오류만 뜨네.. 다시 환경확인해서 해봐. 다른 앱들은 근야 해도 잘되는데 이건 왜 깃허브로만 해야하는거야"`.
+- **원인**
+  - `ios/Scripts/ios-appstore.sh` 가 GitHub Actions(CI) 기준으로만 작성되어 `TEAM_ID` 를 수동 요구하고, `PROFILE` 이 없으면 무조건 `ASC_KEY_ID` · `ASC_ISSUER_ID` · `.p8` API 키를 강제했습니다. 로컬 Mac 에 이미 로그인된 Xcode 계정으로 `-allowProvisioningUpdates` 자동 서명을 쓰는 기본 경로가 빠져 있었습니다.
+- **반영**
+  - `ios/Scripts/ios-appstore.sh`:
+    - `TEAM_ID` 미지정 시 로컬 키체인(`Apple Distribution` → `Apple Development`) 및 Xcode 계정 설정(`~/Library/Preferences/com.apple.dt.Xcode.plist`)에서 자동 감지.
+    - `PROFILE` 도 `ASC_*` API 키도 없는 경우 `automatic-local` 모드로 동작해 로컬 Mac 의 Xcode 로그인 계정만으로 `CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates` 아카이브 · `.ipa` 생성 지원(기존 CI 수동/API 키 모드 100% 유지).
+    - `--skip-rust`(이미 만든 `LoupeCore.xcframework` 재사용), `--transporter`(완료 후 Apple Transporter 자동 열기), `VERSION` 환경변수 오버라이드 추가.
+  - `docs/ios-app-store/README.md`: 로컬 Mac 한 줄 실행 명령어 안내 갱신.
+- **확인**
+  - `bash -n ios/Scripts/ios-appstore.sh` 문법 검증 통과.
+  - 사용자 로컬 Mac(Xcode 27.2 · iOS SDK 27.2)에서 동일한 `TEAM_ID` 자동 감지 + `CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates` 아카이브 및 `.ipa` 익스포트 성공 확인.
+  - PR CI(`ios-app-store` dry-run · `ios`) 통과 확인 예정.
+
+
