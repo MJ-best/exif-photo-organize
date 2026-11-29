@@ -7,31 +7,53 @@
 #   TEAM_ID             10-character Apple Developer Team ID
 #   APP_IDENTITY        "Apple Distribution: <name> (<TEAM_ID>)" in keychain (for manual signing)
 #
-# Signing modes (supports both):
-#   1. Manual (recommended for CI): set PROFILE=/path/to/LOUPE_iOS_AppStore.mobileprovision
-#   2. Automatic via App Store Connect API Key (when PROFILE is unset):
+# Signing modes (auto-selected in order):
+#   1. Manual: set PROFILE=/path/to/LOUPE_iOS_AppStore.mobileprovision
+#   2. Automatic via App Store Connect API Key (for CI):
 #        ASC_KEY_ID, ASC_ISSUER_ID, and ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8
-#        (reuses the imported Apple Distribution certificate + auto-manages the iOS profile)
+#   3. Local Mac Xcode Automatic (default when neither PROFILE nor ASC_* is set):
+#        uses the Apple Developer account already signed into Xcode on this Mac,
+#        auto-detecting TEAM_ID from the local keychain when TEAM_ID is omitted.
 #
 # Optional:
+#   TEAM_ID     10-character Apple Developer Team ID (auto-detected on local Mac if omitted)
 #   BUNDLE_ID   default io.github.mj-best.loupe (Universal Purchase with Mac App Store; override
 #               with io.github.mj-best.loupe.ios if selling iOS/iPadOS separately)
+#   VERSION     override marketing version (default: Cargo.toml workspace version)
 #   BUILD       build number, strictly increasing per upload (default: YYMMDDHHMM)
 #
-# Modes:
-#   ios/Scripts/ios-appstore.sh             build & export signed .ipa (upload with Transporter)
-#   ios/Scripts/ios-appstore.sh --upload    build, export, validate, and upload to App Store Connect
-#   ios/Scripts/ios-appstore.sh --dry-run   unsigned Release arm64 .xcarchive + ITMS preflight audit
+# Flags (combinable):
+#   --dry-run      unsigned Release arm64 .xcarchive + ITMS preflight audit
+#   --upload       validate and upload signed .ipa via altool (requires ASC_KEY_ID + ASC_ISSUER_ID)
+#   --skip-rust    reuse existing ios/Generated/LoupeCore.xcframework when already built
+#   --transporter  open the exported .ipa in Apple Transporter when finished
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-MODE="${1:-}"
+DRY_RUN=false
+DO_UPLOAD=false
+SKIP_RUST=false
+OPEN_TRANSPORTER=false
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=true ;;
+    --upload) DO_UPLOAD=true ;;
+    --skip-rust) SKIP_RUST=true ;;
+    --transporter) OPEN_TRANSPORTER=true ;;
+    *)
+      echo "ERROR: Unknown option: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
 BUNDLE_ID="${BUNDLE_ID:-io.github.mj-best.loupe}"
 BUILD="${BUILD:-$(date +%y%m%d%H%M)}"
-VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+VERSION="${VERSION:-$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')}"
 OUT="$ROOT/dist-ios-appstore"
 ARCHIVE="$OUT/LOUPE.xcarchive"
 EXPORT_DIR="$OUT/export"
@@ -39,7 +61,13 @@ EXPORT_DIR="$OUT/export"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-echo "==> LOUPE iOS/iPadOS $VERSION ($BUILD), bundle=$BUNDLE_ID, mode=${MODE:-signed-ipa}"
+MODE_LABEL="signed-ipa"
+if [[ "$DRY_RUN" == "true" ]]; then
+  MODE_LABEL="dry-run"
+elif [[ "$DO_UPLOAD" == "true" ]]; then
+  MODE_LABEL="upload"
+fi
+echo "==> LOUPE iOS/iPadOS $VERSION ($BUILD), bundle=$BUNDLE_ID, mode=$MODE_LABEL"
 
 # 0. Pre-flight check on source AppIcon (ITMS-90717 forbids alpha channel in iOS App Store icon).
 ICON_PATH="$ROOT/ios/Loupe/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
@@ -56,7 +84,11 @@ if command -v sips >/dev/null 2>&1; then
 fi
 
 # 1. Build Release arm64 Rust static library + Swift UniFFI bindings + LoupeCore.xcframework.
-"$ROOT/ios/Scripts/build-rust-ios.sh" --device-only
+if [[ "$SKIP_RUST" == "true" && -d "$ROOT/ios/Generated/LoupeCore.xcframework" && -f "$ROOT/ios/Generated/photoorg_ios.swift" ]]; then
+  echo "==> Reusing existing ios/Generated/LoupeCore.xcframework (--skip-rust)"
+else
+  "$ROOT/ios/Scripts/build-rust-ios.sh" --device-only
+fi
 
 # 2. Generate Xcode project from ios/project.yml.
 echo "==> Generating ios/Loupe.xcodeproj via XcodeGen…"
@@ -82,14 +114,42 @@ SIGNING_MODE="dry-run"
 PROFILE_NAME=""
 ASC_KEY_PATH=""
 
-if [[ "$MODE" == "--dry-run" ]]; then
+if [[ "$DRY_RUN" == "true" ]]; then
   ARCHIVE_ARGS+=(
     CODE_SIGNING_ALLOWED=NO
     CODE_SIGNING_REQUIRED=NO
     CODE_SIGN_IDENTITY=""
   )
 else
-  : "${TEAM_ID:?set TEAM_ID (10-char Apple Developer Team ID)}"
+  if [[ -z "${TEAM_ID:-}" ]]; then
+    DETECTED_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Distribution:[^"]*\)".*/\1/p' | head -n 1 || true)"
+    if [[ -z "$DETECTED_ID" ]]; then
+      DETECTED_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
+    fi
+    TEAM_ID="$(printf '%s' "$DETECTED_ID" | sed -n 's/.*(\([A-Z0-9]\{10\}\)).*/\1/p' || true)"
+    if [[ -z "$TEAM_ID" && -f "$HOME/Library/Preferences/com.apple.dt.Xcode.plist" ]]; then
+      TEAM_ID="$(python3 -c '
+import plistlib, os
+p = os.path.expanduser("~/Library/Preferences/com.apple.dt.Xcode.plist")
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+for teams in (d.get("IDEProvisioningTeams") or {}).values():
+    if isinstance(teams, list):
+        for t in teams:
+            tid = t.get("teamID") if isinstance(t, dict) else None
+            if tid and not t.get("isFreeProvisioningTeam", False):
+                print(tid); raise SystemExit(0)
+        for t in teams:
+            tid = t.get("teamID") if isinstance(t, dict) else None
+            if tid:
+                print(tid); raise SystemExit(0)
+' 2>/dev/null || true)"
+    fi
+    if [[ -n "$TEAM_ID" ]]; then
+      echo "==> Auto-detected TEAM_ID=$TEAM_ID"
+    fi
+  fi
+  : "${TEAM_ID:?TEAM_ID 를 찾지 못했습니다. Xcode 설정 → Accounts 로그인 후 다시 실행하거나 TEAM_ID=<10자리팀ID> 를 지정해 주세요.}"
   ARCHIVE_ARGS+=(DEVELOPMENT_TEAM="$TEAM_ID")
 
   if [[ -n "${PROFILE:-}" ]]; then
@@ -116,10 +176,10 @@ else
       CODE_SIGN_IDENTITY="$APP_IDENTITY"
       PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
     )
-  else
-    SIGNING_MODE="automatic"
-    : "${ASC_KEY_ID:?set ASC_KEY_ID (or provide PROFILE for manual signing)}"
-    : "${ASC_ISSUER_ID:?set ASC_ISSUER_ID (or provide PROFILE for manual signing)}"
+  elif [[ -n "${ASC_KEY_ID:-}" || -n "${ASC_ISSUER_ID:-}" ]]; then
+    SIGNING_MODE="automatic-api"
+    : "${ASC_KEY_ID:?set ASC_KEY_ID}"
+    : "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}"
     ASC_KEY_PATH="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8}"
     if [[ ! -f "$ASC_KEY_PATH" ]]; then
       echo "ERROR: App Store Connect API key not found at $ASC_KEY_PATH" >&2
@@ -132,6 +192,13 @@ else
       -authenticationKeyPath "$ASC_KEY_PATH"
       -authenticationKeyID "$ASC_KEY_ID"
       -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+    )
+  else
+    SIGNING_MODE="automatic-local"
+    echo "==> Using local Mac Xcode automatic signing (TEAM_ID=$TEAM_ID, no .mobileprovision or .p8 key required)"
+    ARCHIVE_ARGS+=(
+      CODE_SIGN_STYLE=Automatic
+      -allowProvisioningUpdates
     )
   fi
 fi
@@ -176,7 +243,7 @@ fi
 echo "==> Linked dynamic libraries (verifying zero unexpected private frameworks):"
 otool -L "$APP_BUNDLE/Loupe"
 
-if [[ "$MODE" == "--dry-run" ]]; then
+if [[ "$DRY_RUN" == "true" ]]; then
   ZIP_PATH="$OUT/LOUPE-iOS-${VERSION}-${BUILD}-dry-run.xcarchive.zip"
   ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE" "$ZIP_PATH"
   echo "==> Dry run succeeded! Unsigned archive verified: $ZIP_PATH"
@@ -242,12 +309,16 @@ EXPORT_ARGS=(
   -exportPath "$EXPORT_DIR"
   -exportOptionsPlist "$EXPORT_OPTIONS"
 )
-if [[ "$SIGNING_MODE" == "automatic" ]]; then
+if [[ "$SIGNING_MODE" == "automatic-api" ]]; then
   EXPORT_ARGS+=(
     -allowProvisioningUpdates
     -authenticationKeyPath "$ASC_KEY_PATH"
     -authenticationKeyID "$ASC_KEY_ID"
     -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+  )
+elif [[ "$SIGNING_MODE" == "automatic-local" ]]; then
+  EXPORT_ARGS+=(
+    -allowProvisioningUpdates
   )
 fi
 
@@ -264,8 +335,13 @@ IPA="$OUT/LOUPE-iOS-${VERSION}-${BUILD}.ipa"
 mv "$RAW_IPA" "$IPA"
 echo "==> Signed App Store IPA ready: $IPA ($(du -h "$IPA" | awk '{print $1}'))"
 
+if [[ "$OPEN_TRANSPORTER" == "true" ]]; then
+  echo "==> Opening in Apple Transporter…"
+  open -a Transporter "$IPA" || open -R "$IPA"
+fi
+
 # 6. Validate and upload to App Store Connect when --upload is requested.
-if [[ "$MODE" == "--upload" ]]; then
+if [[ "$DO_UPLOAD" == "true" ]]; then
   : "${ASC_KEY_ID:?set ASC_KEY_ID}" "${ASC_ISSUER_ID:?set ASC_ISSUER_ID}"
   echo "==> Validating IPA with App Store Connect…"
   xcrun altool --validate-app --type ios --file "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
