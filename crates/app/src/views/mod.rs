@@ -2,13 +2,13 @@
 
 mod filters;
 pub(crate) mod grid;
-mod import;
+pub(crate) mod import;
 mod info;
 mod sidebar;
 mod toolbar;
 mod viewer;
 
-use crate::app::{Hud, MainView, PhotoApp};
+use crate::app::{Hud, MainView, PhotoApp, SideSel};
 use crate::config::ThemePref;
 use crate::theme::{bold, font};
 use crate::widgets::{self, Icon};
@@ -72,6 +72,12 @@ impl PhotoApp {
                         if self.show_filters || self.filter_active() {
                             self.filter_bar(ui);
                         }
+                        if self.side == SideSel::All
+                            && self.cfg.show_cull_guide
+                            && self.lib.as_ref().is_some_and(|st| !st.index.assets.is_empty())
+                        {
+                            self.cull_guide_bar(ui);
+                        }
                         if matches!(self.filter.cull, photoorg_core::filter::CullFilter::Candidates(_)) {
                             self.cull_bar(ui);
                         }
@@ -98,6 +104,9 @@ impl PhotoApp {
         self.overlays(ui);
         if self.settings_open {
             self.settings(ui);
+        }
+        if self.guide_open {
+            self.guide_dialog_ui(ui);
         }
         if self.export_dialog.is_some() {
             self.export_dialog_ui(ui);
@@ -145,58 +154,88 @@ impl PhotoApp {
         let pal = self.pal;
         let ctx = ui.ctx().clone();
         let rect = ui.max_rect();
-        let n_recent = self.cfg.recent_libraries.len().min(6);
-        let h = 342.0
-            + if self.lib_error.is_some() { 48.0 } else { 0.0 }
-            + if n_recent > 0 { 34.0 + 24.0 * n_recent as f32 } else { 0.0 };
-        let card = Rect::from_center_size(rect.center(), vec2(480.0_f32.min(rect.width() - 40.0), h));
-        ui.painter().rect_filled(card, 16.0, pal.panel_bg);
-        let mut child = ui.new_child(
-            egui::UiBuilder::new().max_rect(card.shrink(28.0)).layout(egui::Layout::top_down(egui::Align::Center)),
-        );
-        let ui = &mut child;
-        ui.add_space(6.0);
-        let (ir, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
-        crate::icon::paint_mascot(&ctx, ui.painter(), ir);
-        ui.add_space(8.0);
-        ui.label(egui::RichText::new("LOUPE").font(bold(24.0)));
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(
-                "사진가의 서랍, 사진을 고르는 시간\nSD 카드의 사진을 옮기면서 자동 정리하고, 별점으로 셀렉하세요.",
-            )
-            .font(font(13.0))
-            .color(pal.text2),
-        );
-        ui.add_space(16.0);
-        if let Some(e) = &self.lib_error {
-            ui.label(egui::RichText::new(e).color(pal.danger).font(font(12.5)));
-            ui.add_space(8.0);
-        }
-        if widgets::primary_button(ui, "라이브러리 폴더 선택…", &pal, true).clicked() {
-            self.choose_library(&ctx);
-        }
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new("사진을 보관할 폴더 (예: 외장하드/Photos). 없으면 새로 만듭니다.")
-                .font(font(11.5))
-                .color(pal.text3),
-        );
-        if !self.cfg.recent_libraries.is_empty() {
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("최근 라이브러리").font(bold(12.0)).color(pal.text2));
-            let recent: Vec<_> = self.cfg.recent_libraries.iter().take(6).cloned().collect();
-            for p in recent {
-                let exists = p.exists();
-                let txt = format!("{}{}", short_path(&p), if exists { "" } else { "  (연결 안 됨)" });
-                let r = ui
-                    .add_enabled(exists, egui::Button::new(egui::RichText::new(txt).font(font(12.5))).frame(false))
-                    .on_hover_text(p.display().to_string());
-                if r.clicked() {
-                    self.open_library(&ctx, p, false);
-                }
-            }
-        }
+        let card_w = 660.0_f32.min(rect.width() - 36.0).max(320.0);
+        let pad = 24.0;
+        let inner_w = (card_w - pad * 2.0).max(260.0);
+        let top_pad = titlebar_pad() + 18.0;
+
+        egui::ScrollArea::vertical().id_salt("welcome-scroll").auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_min_size(vec2(rect.width(), rect.height()));
+            // Vertically centre when the viewport is taller than the card.
+            let n_recent = self.cfg.recent_libraries.len().min(6);
+            let guide_h = if inner_w >= 540.0 { 116.0 } else { 206.0 };
+            let est_h = 286.0
+                + guide_h
+                + if self.lib_error.is_some() { 48.0 } else { 0.0 }
+                + if n_recent > 0 { 32.0 + 24.0 * n_recent as f32 } else { 0.0 };
+            let slack = ((rect.height() - est_h - top_pad) / 2.0).max(0.0);
+            ui.add_space(top_pad + slack);
+
+            ui.vertical_centered(|ui| {
+                Frame::new()
+                    .fill(pal.panel_bg)
+                    .corner_radius(16.0)
+                    .inner_margin(Margin::same(pad as i8))
+                    .stroke(egui::Stroke::new(1.0, pal.separator))
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w);
+                        ui.vertical_centered(|ui| {
+                            let (ir, _) = ui.allocate_exact_size(vec2(86.0, 86.0), Sense::hover());
+                            crate::icon::paint_mascot(&ctx, ui.painter(), ir);
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("LOUPE").font(bold(23.0)));
+                            ui.add_space(2.0);
+                            ui.label(
+                                egui::RichText::new(
+                                    "사진가의 서랍, 사진을 고르는 시간 — SD 카드 정리부터 셀렉 · 작품 분류까지",
+                                )
+                                .font(font(12.5))
+                                .color(pal.text2),
+                            );
+                            ui.add_space(14.0);
+                            if let Some(e) = &self.lib_error {
+                                ui.label(egui::RichText::new(e).color(pal.danger).font(font(12.5)));
+                                ui.add_space(8.0);
+                            }
+                            if widgets::primary_button(ui, "라이브러리 폴더 선택…", &pal, true).clicked() {
+                                self.choose_library(&ctx);
+                            }
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new("사진을 보관할 폴더 (예: 외장하드/Photos). 없으면 새로 만듭니다.")
+                                    .font(font(11.5))
+                                    .color(pal.text3),
+                            );
+                        });
+
+                        ui.add_space(16.0);
+                        self.guide_flow_cards(ui, inner_w, true);
+
+                        if !self.cfg.recent_libraries.is_empty() {
+                            ui.add_space(14.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(egui::RichText::new("최근 라이브러리").font(bold(12.0)).color(pal.text2));
+                                let recent: Vec<_> = self.cfg.recent_libraries.iter().take(6).cloned().collect();
+                                for p in recent {
+                                    let exists = p.exists();
+                                    let txt =
+                                        format!("{}{}", short_path(&p), if exists { "" } else { "  (연결 안 됨)" });
+                                    let r = ui
+                                        .add_enabled(
+                                            exists,
+                                            egui::Button::new(egui::RichText::new(txt).font(font(12.5))).frame(false),
+                                        )
+                                        .on_hover_text(p.display().to_string());
+                                    if r.clicked() {
+                                        self.open_library(&ctx, p, false);
+                                    }
+                                }
+                            });
+                        }
+                    });
+            });
+            ui.add_space(18.0);
+        });
     }
 
     /// "바다 사진집 › 새벽에 보냄 (3장)": where the photos went.
@@ -360,6 +399,14 @@ impl PhotoApp {
                 ui.add_space(6.0);
                 widgets::switch(ui, &mut self.cfg.square_tiles, "썸네일을 정사각형으로 자르기", &pal);
                 widgets::switch(ui, &mut self.cfg.show_filmstrip, "사진 보기에서 필름 스트립 표시", &pal);
+                ui.horizontal(|ui| {
+                    widgets::switch(ui, &mut self.cfg.show_cull_guide, "초기화면에 셀렉 순서 가이드 표시", &pal);
+                    ui.add_space(8.0);
+                    if widgets::secondary_button(ui, "가이드 열기…", &pal).clicked() {
+                        self.settings_open = false;
+                        self.open_guide(0);
+                    }
+                });
                 ui.add_space(12.0);
 
                 ui.label(egui::RichText::new("셀렉 (별점)").font(bold(13.0)).color(pal.text2));
@@ -409,15 +456,17 @@ impl PhotoApp {
                     ("X", "거절 — B컷 (다시 누르면 해제)"),
                     ("U", "픽/거절 해제"),
                     ("⇧1 – ⇧9", "고른 사진을 작업 중인 작품의 1–9번째 테마로 보내기 / 빼기"),
+                    ("Shift + 클릭", "여러 장 범위 선택 (라이브러리 · SD 카드 가져오기)"),
                     ("Space / Enter", "사진 크게 보기 / 돌아가기"),
                     ("Space 두 번", "사진 한가운데 100% 확대 / 전체 보기"),
                     ("← → ↑ ↓", "이동 (Shift: 범위 선택)"),
                     ("Z", "100% 확대 (사진 보기) — 다음 사진에서도 유지"),
                     ("G", "구도 보기 — 3분할 · 헤드룸 · 시선 · 머리 뒤 선 · 수평"),
+                    ("R", "크롭 · 수평 맞추기 (사진 보기)"),
                     ("⌘/Ctrl + 1·2·3·4", "연 · 월 · 일 · 모든 사진"),
                     ("⌘/Ctrl + I", "정보 패널"),
                     ("⌘/Ctrl + F", "검색"),
-                    ("⌘/Ctrl + A", "모두 선택"),
+                    ("⌘/Ctrl + A", "모두 선택 (라이브러리 · SD 카드 가져오기)"),
                     ("⌘/Ctrl + + / −", "썸네일 크기"),
                 ] {
                     ui.horizontal(|ui| {

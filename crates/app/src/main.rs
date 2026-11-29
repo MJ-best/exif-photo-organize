@@ -9,6 +9,7 @@ mod app_crop;
 mod app_cull;
 mod app_delete;
 mod app_export;
+mod app_guide;
 #[cfg(feature = "license")]
 mod app_license;
 mod app_projects;
