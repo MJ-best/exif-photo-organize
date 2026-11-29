@@ -7,9 +7,15 @@ struct LibraryGridView: View {
     @Environment(\.loupePalette) private var palette
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    private var columns: [GridItem] {
-        let minSize: CGFloat = sizeClass == .regular ? 156 : 112
-        return [GridItem(.adaptive(minimum: minSize, maximum: 220), spacing: 6)]
+    private var minCellSize: CGFloat {
+        sizeClass == .regular ? 156 : 112
+    }
+
+    private var navigationTitleText: String {
+        if store.isSelectionMode {
+            return store.selectedIDs.isEmpty ? "항목 선택" : "\(store.selectedIDs.count)장 선택됨"
+        }
+        return store.counts.all == 0 ? "LOUPE" : store.activeView.title
     }
 
     var body: some View {
@@ -35,42 +41,55 @@ struct LibraryGridView: View {
             } else if store.visibleIDs.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(store.visibleIDs, id: \.self) { id in
-                            PhotoCellView(
-                                photoID: id,
-                                summary: store.summaries[id],
-                                selected: store.selectedIDs.contains(id),
-                                isSelectionMode: store.isSelectionMode,
-                                threshold: store.threshold,
-                                reloadToken: store.imageReloadToken,
-                                pipeline: store.images
-                            )
-                            .onAppear {
-                                store.ensureLoaded(for: id)
-                            }
-                            .onTapGesture {
-                                if store.isSelectionMode {
-                                    store.toggleSelection(id: id)
-                                } else {
-                                    store.openViewer(at: id)
+                GeometryReader { geo in
+                    let metrics = GridLayoutMetrics(
+                        containerWidth: geo.size.width,
+                        minCellSize: minCellSize
+                    )
+                    ScrollView {
+                        LazyVGrid(columns: metrics.gridItems, spacing: metrics.spacing) {
+                            ForEach(store.visibleIDs, id: \.self) { id in
+                                PhotoCellView(
+                                    photoID: id,
+                                    summary: store.summaries[id],
+                                    selected: store.selectedIDs.contains(id),
+                                    isSelectionMode: store.isSelectionMode,
+                                    threshold: store.threshold,
+                                    reloadToken: store.imageReloadToken,
+                                    pipeline: store.images
+                                )
+                                .onAppear {
+                                    store.ensureLoaded(for: id)
+                                }
+                                .onTapGesture {
+                                    if store.isSelectionMode {
+                                        LoupeHaptics.selection()
+                                        store.toggleSelection(id: id)
+                                    } else {
+                                        store.openViewer(at: id)
+                                    }
                                 }
                             }
-                            .onLongPressGesture {
-                                store.isSelectionMode = true
-                                store.toggleSelection(id: id)
-                            }
                         }
+                        .padding(metrics.padding)
+                        .background(
+                            GridDragSelectionOverlay(
+                                metrics: metrics,
+                                visibleIDs: store.visibleIDs,
+                                selectedIDs: store.selectedIDs,
+                                isSelectionMode: store.isSelectionMode,
+                                onEnterSelectionMode: { store.enterSelectionMode() },
+                                onApplySelection: { store.applySelection($0) }
+                            )
+                        )
                     }
-                    .padding(8)
                 }
             }
 
             bottomBar
         }
         .background(palette.content)
-        .navigationTitle(store.counts.all == 0 ? "LOUPE" : store.activeView.title)
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -88,7 +107,7 @@ struct LibraryGridView: View {
                         if store.isSelectionMode {
                             store.clearSelection()
                         } else {
-                            store.isSelectionMode = true
+                            store.enterSelectionMode()
                         }
                     }
                 }
@@ -410,10 +429,20 @@ struct LibraryGridView: View {
         if store.isSelectionMode {
             VStack(spacing: 0) {
                 Divider().overlay(palette.separator)
-                HStack(spacing: 10) {
-                    Button(store.selectedIDs.count == store.visibleIDs.count ? "선택 해제" : "모두 선택") {
-                        if store.selectedIDs.count == store.visibleIDs.count {
-                            store.clearSelection()
+                if store.selectedIDs.isEmpty {
+                    Text("사진을 탭하거나 옆으로 쭉 밀어 여러 장 선택")
+                        .font(.caption2)
+                        .foregroundStyle(palette.text2)
+                        .lineLimit(1)
+                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(palette.toolbar)
+                }
+                HStack(spacing: 12) {
+                    let allSelected = !store.visibleIDs.isEmpty && store.selectedIDs.count == store.visibleIDs.count
+                    Button(allSelected ? "선택 해제" : "모두 선택") {
+                        if allSelected {
+                            store.deselectAll()
                         } else {
                             store.selectAllVisible()
                         }
@@ -422,21 +451,28 @@ struct LibraryGridView: View {
 
                     Spacer()
 
-                    let ids = Array(store.selectedIDs)
+                    let ids = store.visibleIDs.filter { store.selectedIDs.contains($0) }
                     Button { store.flag(ids: ids, flag: 1) } label: { Image(systemName: "flag.fill") }
                         .tint(palette.success)
                         .disabled(ids.isEmpty)
+                        .accessibilityLabel("선택한 사진 픽")
                     Button { store.flag(ids: ids, flag: -1) } label: { Image(systemName: "xmark.circle.fill") }
                         .tint(palette.danger)
                         .disabled(ids.isEmpty)
+                        .accessibilityLabel("선택한 사진 거절")
                     Button { store.rate(ids: ids, rating: 3) } label: { Text("★★★").font(.caption2.weight(.bold)) }
                         .tint(palette.star)
                         .disabled(ids.isEmpty)
-                    Button { store.openExport(for: ids) } label: { Image(systemName: "square.and.arrow.up") }
-                        .tint(palette.accent)
-                        .disabled(ids.isEmpty)
+                        .accessibilityLabel("선택한 사진 별점 3개")
+                    Button { store.openExport(for: ids) } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .tint(palette.accent)
+                    .disabled(ids.isEmpty)
+                    .accessibilityLabel("선택한 사진 내보내기")
                     Button(role: .destructive) { store.askDelete(ids: ids) } label: { Image(systemName: "trash") }
                         .disabled(ids.isEmpty)
+                        .accessibilityLabel("선택한 사진 휴지통으로 옮기기")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

@@ -48,7 +48,9 @@ struct RootView: View {
                 }
             )
         }
-        .sheet(isPresented: $exporter.sheetPresented) {
+        .sheet(isPresented: $exporter.sheetPresented, onDismiss: {
+            store.exporter.onSheetDismissed()
+        }) {
             ExportSheetView(exporter: store.exporter)
         }
         .sheet(isPresented: $store.settingsSheetPresented) {

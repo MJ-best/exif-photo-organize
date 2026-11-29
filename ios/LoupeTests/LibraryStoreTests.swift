@@ -161,12 +161,18 @@ final class LibraryStoreTests: XCTestCase {
         } else {
             XCTFail("Expected ExportCoordinator to reach .ready")
         }
-        if case .done(let res, _) = store.exporter.phase {
+        if case let .done(res, outDir, files, exportMode) = store.exporter.phase {
             XCTAssertEqual(res.files, 2)
+            XCTAssertEqual(files.count, 2)
+            XCTAssertEqual(exportMode, .jpegOnly)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: outDir.path))
+            XCTAssertEqual(SystemExportPresenter.validatedExistingFiles(files).count, 2)
+            store.exporter.onSheetDismissed()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: outDir.path))
+            XCTAssertEqual(store.exporter.phase, .idle)
         } else {
             XCTFail("Expected ExportCoordinator to reach .done")
         }
-        store.exporter.cleanupTempDirectory()
 
         // Wake lock was acquired and cleanly restored to activeCount == 0.
         XCTAssertEqual(wakeManager.activeCount, 0)
@@ -357,5 +363,141 @@ final class LibraryStoreTests: XCTestCase {
 
         XCTAssertFalse(store.isSampleMode)
         XCTAssertTrue(store.importer.sheetPresented)
+    }
+
+    func testCollectExportFilesFiltersHiddenAndDirectoriesAndSortsNaturally() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("loupe-test-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let subDir = tmp.appendingPathComponent("subdir", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try Data("hidden".utf8).write(to: tmp.appendingPathComponent(".DS_Store"))
+        try Data("part".utf8).write(to: tmp.appendingPathComponent(".IMG_0001.jpg.part"))
+        try Data("a".utf8).write(to: tmp.appendingPathComponent("IMG_10.jpg"))
+        try Data("b".utf8).write(to: tmp.appendingPathComponent("IMG_2.jpg"))
+        try Data("c".utf8).write(to: tmp.appendingPathComponent("IMG_1.CR3"))
+        try Data("d".utf8).write(to: tmp.appendingPathComponent("IMG_1.xmp"))
+
+        let collected = ExportCoordinator.collectExportFiles(in: tmp)
+        XCTAssertEqual(
+            collected.map(\.lastPathComponent),
+            ["IMG_1.CR3", "IMG_1.xmp", "IMG_2.jpg", "IMG_10.jpg"]
+        )
+
+        let photoLibraryOnly = ExportCoordinator.photoLibraryCompatibleURLs(from: collected)
+        XCTAssertEqual(
+            photoLibraryOnly.map(\.lastPathComponent),
+            ["IMG_2.jpg", "IMG_10.jpg"]
+        )
+    }
+
+    func testCleanupOrphanedExportTempDirectoriesRemovesOnlyStaleFolders() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("loupe-test-orphans-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let stale = base.appendingPathComponent("\(ExportCoordinator.tempDirectoryPrefix)stale", isDirectory: true)
+        let fresh = base.appendingPathComponent("\(ExportCoordinator.tempDirectoryPrefix)fresh", isDirectory: true)
+        let unrelated = base.appendingPathComponent("other-folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
+
+        let now = Date()
+        let oldDate = now.addingTimeInterval(-24 * 3600)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: stale.path)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: unrelated.path)
+
+        let (store, _) = makeStore(sampleCount: 2)
+        store.exporter.cleanupOrphanedTempDirectories(in: base, olderThan: 12 * 3600, now: now)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+    }
+
+    func testGridLayoutMetricsComputesColumnsAndHitTestsAccurately() {
+        // 390pt iPhone width -> 3 columns with 8pt padding and 6pt spacing.
+        let phone = GridLayoutMetrics(containerWidth: 390, minCellSize: 112, spacing: 6, padding: 8)
+        XCTAssertEqual(phone.columnCount, 3)
+        XCTAssertEqual(phone.cellSize, (390 - 16 - 12) / 3, accuracy: 0.01)
+
+        let stride = phone.cellSize + phone.spacing
+        let cell0Center = CGPoint(x: phone.padding + phone.cellSize * 0.5, y: phone.padding + phone.cellSize * 0.5)
+        let cell4Center = CGPoint(x: phone.padding + stride + phone.cellSize * 0.5, y: phone.padding + stride + phone.cellSize * 0.5)
+        let trailingEmptySlot = CGPoint(x: phone.padding + stride * 2 + phone.cellSize * 0.5, y: phone.padding + stride + phone.cellSize * 0.5)
+
+        XCTAssertEqual(phone.strictIndex(at: cell0Center, itemCount: 5), 0)
+        XCTAssertEqual(phone.strictIndex(at: cell4Center, itemCount: 5), 4)
+        // Strict hit-test ignores trailing empty slot on incomplete last row.
+        XCTAssertNil(phone.strictIndex(at: trailingEmptySlot, itemCount: 5))
+        // Clamped hit-test during active drag clamps trailing space to the last valid photo.
+        XCTAssertEqual(phone.clampedIndex(at: trailingEmptySlot, itemCount: 5), 4)
+        XCTAssertEqual(phone.clampedIndex(at: CGPoint(x: -20, y: -10), itemCount: 5), 0)
+    }
+
+    func testDragSelectionSessionSupportsForwardReverseRewindAndDeselectWhilePreservingPriorSelection() {
+        let ids: [Int64] = [10, 20, 30, 40, 50, 60]
+        // Prior selection outside the dragged span (ID 60) must stay preserved.
+        var session = DragSelectionSession(anchorIndex: 1, anchorID: 20, baseSelection: [60])
+        XCTAssertTrue(session.shouldSelect)
+
+        // Drag forward from index 1 to 4 -> selects 20, 30, 40, 50 while keeping 60.
+        XCTAssertEqual(session.selection(visibleIDs: ids, currentIndex: 4), [20, 30, 40, 50, 60])
+        // Rewind back to index 2 -> 40 and 50 revert cleanly while 60 remains selected.
+        XCTAssertEqual(session.selection(visibleIDs: ids, currentIndex: 2), [20, 30, 60])
+        // Drag backward past anchor to index 0 -> selects 10 and 20, reverts 30, keeps 60.
+        XCTAssertEqual(session.selection(visibleIDs: ids, currentIndex: 0), [10, 20, 60])
+
+        // Starting on an already selected photo enters deselect mode.
+        var deselectSession = DragSelectionSession(anchorIndex: 3, anchorID: 40, baseSelection: [10, 20, 30, 40, 50])
+        XCTAssertFalse(deselectSession.shouldSelect)
+        XCTAssertEqual(deselectSession.selection(visibleIDs: ids, currentIndex: 1), [10, 50])
+        // Rewinding deselect restores index 1 (ID 20) back to selected.
+        XCTAssertEqual(deselectSession.selection(visibleIDs: ids, currentIndex: 2), [10, 20, 50])
+    }
+
+    func testAutoScrollSpeedActivatesOnlyNearTopAndBottomEdges() {
+        let middle = AutoScrollSpeed.velocityPointsPerSecond(viewportY: 300, visibleTop: 0, visibleBottom: 700)
+        XCTAssertEqual(middle, 0)
+
+        let nearTop = AutoScrollSpeed.velocityPointsPerSecond(viewportY: 12, visibleTop: 0, visibleBottom: 700)
+        XCTAssertLessThan(nearTop, -140)
+
+        let nearBottom = AutoScrollSpeed.velocityPointsPerSecond(viewportY: 690, visibleTop: 0, visibleBottom: 700)
+        XCTAssertGreaterThan(nearBottom, 140)
+    }
+
+    func testSelectionModePersistsWhenEmptiedAndSupportsDragApply() async {
+        let (store, _) = makeStore(sampleCount: 6)
+        await store.bootstrap()
+
+        store.enterSelectionMode()
+        XCTAssertTrue(store.isSelectionMode)
+
+        let first = store.visibleIDs[0]
+        store.toggleSelection(id: first)
+        XCTAssertEqual(store.selectedIDs, [first])
+
+        // Deselecting the last item keeps selection mode active (matches Apple Photos).
+        store.toggleSelection(id: first)
+        XCTAssertTrue(store.selectedIDs.isEmpty)
+        XCTAssertTrue(store.isSelectionMode)
+
+        // Batch drag selection applies smoothly and deselectAll preserves selection mode.
+        let batch = Set(store.visibleIDs.prefix(4))
+        store.applySelection(batch)
+        XCTAssertEqual(store.selectedIDs, batch)
+
+        store.deselectAll()
+        XCTAssertTrue(store.selectedIDs.isEmpty)
+        XCTAssertTrue(store.isSelectionMode)
+
+        // Only explicit clearSelection ("완료") exits selection mode.
+        store.clearSelection()
+        XCTAssertFalse(store.isSelectionMode)
     }
 }
