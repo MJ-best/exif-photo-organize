@@ -27,8 +27,26 @@ enum ExportPhase: Equatable, Sendable {
     case planning
     case ready(ids: [Int64], plan: LoupeExportPlan)
     case running(done: Int, total: Int)
-    case done(result: LoupeExportResult, outputDirectory: URL)
+    case done(result: LoupeExportResult, outputDirectory: URL, files: [URL], mode: LoupeExportMode)
     case failed(LoupeError)
+}
+
+enum PhotoLibrarySaveState: Equatable, Sendable {
+    case idle
+    case saving(done: Int, total: Int)
+    case saved(count: Int)
+    case failed(String)
+}
+
+struct ExportDeliveryFeedback: Equatable, Sendable {
+    enum Tone: Equatable, Sendable {
+        case success
+        case warning
+        case error
+    }
+
+    let text: String
+    let tone: Tone
 }
 
 struct DeleteConfirmation: Equatable, Identifiable, Sendable {

@@ -122,7 +122,7 @@ struct ViewerView: View {
                     },
                     onExport: {
                         phoneInspectorPresented = false
-                        if let id = currentID { store.openExport(for: [id]) }
+                        if let id = currentID { store.openExportAfterSheetDismiss(for: [id]) }
                     },
                     onDelete: {
                         phoneInspectorPresented = false
@@ -452,19 +452,5 @@ struct ViewerView: View {
         case .accent: return palette.accent
         case .neutral: return palette.hud
         }
-    }
-}
-
-@MainActor
-private enum LoupeHaptics {
-    private static let selectionGenerator = UISelectionFeedbackGenerator()
-    private static let impactGenerator = UIImpactFeedbackGenerator(style: .medium)
-
-    static func selection() {
-        selectionGenerator.selectionChanged()
-    }
-
-    static func impact() {
-        impactGenerator.impactOccurred()
     }
 }

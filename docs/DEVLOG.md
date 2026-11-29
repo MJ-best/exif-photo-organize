@@ -29,7 +29,7 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 | 최신 버전 | **1.0.0** (데스크톱 GitHub 릴리스 · 전 플랫폼 버전 통일) |
 | 데스크톱 배포 | GitHub 릴리스. 맥은 Apple 공증 전이라 **터미널 한 줄 설치 · 업데이트** 를 안내함 (릴리스 노트마다 들어 있음) |
 | Mac App Store | 0.7.3 (7) 이후 #27(비공개 API 제거) · #30(0.7.4) 반영. 로컬 Mac 빌드 `0.7.4 (10)` 패키징 완료 |
-| iOS · iPadOS (`ios/`, `crates/ios`) | **`0.7.4 (빌드 6)` App Store 심사 승인 완료**. #35에서 첫 실행 3단계 온보딩 · 빈 화면 재설계 · 견본 사진 5장 체험 모드 반영 후 **`0.7.5`** 로 버전 상향 |
+| iOS · iPadOS (`ios/`, `crates/ios`) | **`0.7.4 (빌드 6)` App Store 심사 승인 완료**. 첫 실행 3단계 온보딩 · 견본 체험 모드(#35), 내보내기 빈 공유 시트 수정 · 파일/사진 앱 직접 저장 · 드래그 다중 선택(#37) 반영 후 **`1.0.0`** 으로 버전 통일 |
 | Google Play | 개인 개발자 계정이 구글 검토 중이라 앱을 만들 수 없음. 업로드 키 시크릿 · 테스터 12명 (14일 연속) 필요 |
 | 판매 사이트 (`site/`) | 코드 · 에뮬레이터 테스트 완료, **배포 전**. 앱의 *설정 → 라이선스* 칸은 사이트가 열릴 때까지 숨김 |
 | 셀렉 엔진 (`crates/cull`) | 분석 버전 4, 학습 특징 24개. BUSL 1.1, 0.7.4 의 MIT 전환일 2030-11-21 |
@@ -133,8 +133,11 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 | — | 11-17 | #27 | Mac App Store 2.5.1 비공개 API(`_CGSSetWindowBackgroundBlurRadius`) 제거 |
 | — | 11-18 | #28 #29 | Mac App Store 스크린샷 · README 대표 그림을 실제 사진 · 0.7.3 화면으로 교체 |
 | 0.7.4 | 11-21 | #30 | 셀렉 도우미 왼쪽(B컷) ↔ 오른쪽(A컷) 게이지 · `learn::anchor` 점수 쏠림 수정 |
-| — | 11-21 | — | 아이폰 · 아이패드 (iOS · iPadOS) SwiftUI 앱 및 `crates/ios` UniFFI 브릿지 신규 설계 · 구현 |
-| — | 11-22 | — | 아이폰 · 아이패드(iOS 시뮬레이터) · 안드로이드 스토어 스크린샷을 실제 사진 견본 카드로 |
+| — | 11-21 | #31 | 아이폰 · 아이패드 (iOS · iPadOS) SwiftUI 앱 및 `crates/ios` UniFFI 브릿지 신규 설계 · 구현 |
+| — | 11-22 | #32 #33 | GitHub Actions Node 24 업그레이드 · 모바일 스토어 스크린샷을 실제 사진 견본 카드로 |
+| — | 11-23 | #34 | CI 아티팩트 정리 · 보관 기간 단축 · 로컬 App Store quarantine 제거 |
+| 0.7.5 | 11-24 | #35 #36 | iOS 첫 실행 3단계 온보딩 · 빈 화면 재설계 · 견본 사진 5장 체험 모드 · 버전 0.7.5 상향 |
+| — | 11-28 | #37 | iOS 내보내기 빈 공유 시트 수정 · 파일/사진 앱 직접 저장 · 아이폰 사진 앱 스타일 드래그 다중 선택 |
 | 1.0.0 | 11-28 | #38 | 데스크톱: SD 카드 가져오기 Shift+클릭 범위 다중 선택 · 초기화면 4단계 셀렉 순서 튜토리얼 가이드 |
 
 ---
@@ -722,6 +725,39 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 
 - **요청**: `ios-app-store #10` 업로드 검증에서 `90186` / `90062` 오류(`0.7.4`가 이미 App Store 심사 승인되어 트레인이 닫힘) 발생 → 새 빌드 제출을 위해 버전 상향 요청.
 - **반영**: `Cargo.toml`, `Cargo.lock`, `ios/project.yml`을 `0.7.5`로 상향 (데스크톱 코드는 변경이 없어 GitHub 데스크톱 릴리스 노트는 생성하지 않음).
+
+### iOS · iPadOS: 내보내기 빈 공유 시트 수정 · 파일/사진 앱 직접 저장 · 드래그 다중 선택 (11-28, #37)
+
+- **요청 · 피드백**
+  - 실기기 스크린샷 2장(`IMG_6396.PNG`: `"56개 파일 준비 완료 · 609.6MB"` 화면과 주황색 `"AirDrop · 파일 · Lightroom 으로 보내기"` 버튼 / `IMG_6397.PNG`: 버튼을 눌렀을 때 왼쪽 위 LOUPE 앱 아이콘과 오른쪽 위 X 닫기 버튼 · 가로선만 뜨고 공유 대상 영역이 완전히 비어 있는 iOS 공유 시트)과 함께: `"휴대폰 앱에서 내보내기를 할 때 이런 에러가 있습니다. 그리고 내보낼 사진 고를때 터치로 쭉 드래그해서 여러개 선택하고 싶은데 (아이폰 기본 앨범 앱처럼) 그게 안되서 답답함"`.
+- **원인 (내보내기 빈 공유 시트)**
+  - `ExportSheetView.swift` 가 `@State private var shareItems: [URL] = []` 를 `body` 본문에서 읽지 않고 `.sheet(isPresented: $sharePresented) { ActivityShareSheet(items: shareItems) }` 클로저 안에서만 참조하고 있었습니다. 첫 탭 시 SwiftUI `.sheet(isPresented:)` 가 초기값 `[]` 을 캡처해 `UIActivityViewController(activityItems: [], ...)` 를 생성하면서, 앱 아이콘과 닫기 버튼만 있고 공유 대상이 하나도 없는 빈 시트가 표시되었습니다.
+  - 이미 `.sheet` 로 열린 `ExportSheetView` 위에 다시 SwiftUI `.sheet` 로 `UIActivityViewController` 를 중첩 래핑했고, iPad `popoverPresentationController` 설정이 없었습니다.
+  - `ExportSheetView` 의 `VStack` 에 `.onDisappear { exporter.cleanupTempDirectory() }` 가 달려 있어 뷰 전환 중 스테이징 임시 폴더가 조기 삭제될 위험이 있었습니다.
+  - `ios/Config/Info.plist` 에 `NSPhotoLibraryAddUsageDescription` 이 빠져 있어 사진 앱에 저장할 때 TCC 크래시가 발생할 수 있었습니다.
+- **반영**
+  - **네이티브 내보내기 프레젠테이션 · 다중 저장 경로 (`SystemExportPresenter.swift` · `ExportCoordinator.swift` · `ExportSheetView.swift` · `RootView.swift` · `Info.plist`)**:
+    - 깨진 `ActivityShareSheet` + `.sheet(isPresented:)` 이중 래핑을 제거하고, `SystemExportPresenter` 가 디스크에 실제 존재하는 파일 URL 만 재검증한 뒤 최상위 `UIViewController` 에서 `UIActivityViewController` 를 직접 `present` 하도록 변경(iPad popover 설정 · 완료/오류 콜백 포함, 빈 배열 프레젠테이션 원천 차단).
+    - `ExportCoordinator` 가 내보내기 완료 시 숨김 파일(`.DS_Store`, `.part`)과 디렉터리를 제외하고 이름순 정렬한 파일 목록을 `ExportPhase.done` 에 직접 보관하며, 임시 폴더 정리를 `RootView` 의 `.sheet(onDismiss:)` 로 옮겨 공유 도중 조기 삭제를 차단. 앱 시작 시 12시간 이상 지난 고아 `loupe-export-*` 임시 폴더 자동 정리 추가.
+    - 대용량 배치(예: 56개 · 609.6MB)에서도 안정적으로 저장할 수 있도록 **`파일 앱 · 외장 SSD 폴더에 저장`**(`UIDocumentPickerViewController(forExporting:asCopy:true)`)과 **`사진 앱(앨범)에 저장`**(`PHPhotoLibrary` `.addOnly` 10장 배치 저장 · 진행률 표시 · `NSPhotoLibraryAddUsageDescription` 추가) 경로를 함께 제공.
+    - iPhone `ViewerView` 의 정보 시트에서 내보내기를 누를 때 시트 닫힘 전환 뒤 열리도록 `openExportAfterSheetDismiss` 적용.
+  - **아이폰 기본 사진 앱 스타일 드래그 다중 선택 (`GridDragSelection.swift` · `LibraryGridView.swift` · `LibraryStore.swift` · `LoupeTheme.swift` · `GuideSheetView.swift`)**:
+    - 정사각형 그리드의 결정론적 기하학(`GridLayoutMetrics`)으로 O(1) 히트 테스트(`strictIndex` · `clampedIndex`)와 범위 선택 상태 머신(`DragSelectionSession`: 정방향 · 역방향 · 되돌리기 원복 · 이미 선택된 셀에서 시작 시 일괄 해제 · 기존 선택 보존)을 구현.
+    - `GridDragSelectionOverlay` 가 SwiftUI `ScrollView` 의 backing `UIScrollView` 에 `UIPanGestureRecognizer` 와 `UILongPressGestureRecognizer` 를 부착:
+      - 선택 모드에서 **가로로 밀어 시작 → 위/아래/좌/우 자유 방향 드래그 선택** (세로 스크롤은 즉시 `UIScrollView` 로 양보, 인식 지연 이동분 보정으로 첫 셀 누락 방지).
+      - 평소 모드에서도 사진을 **길게 누른 채 떼지 않고 바로 드래그**해 다중 선택 가능.
+      - 손가락이 상단/하단 72pt 가장자리에 닿으면 `CADisplayLink` 로 부드럽게 자동 스크롤하며 화면 밖 사진까지 연속 선택.
+    - 선택 모드에서 마지막 1장을 해제해도 선택 모드가 갑자기 닫히지 않고 `"완료"` 를 누를 때만 종료되게 변경하고, 상단 타이틀에 `"N장 선택됨"` · 하단 바에 드래그 안내(0장일 때) · 순서 보존 선택 ID · 공용 `LoupeHaptics` 피드백을 반영.
+- **결정과 이유**
+  - 순수 SwiftUI `DragGesture` 는 `ScrollView` 세로 스크롤과 충돌하고 `CADisplayLink` 연속 가장자리 자동 스크롤을 지원하지 않으므로(배포 대상 iOS 17.0), `UIScrollView` 위에 `require(toFail:)` 방향 판별 제스처와 결정론적 O(1) 그리드 좌표를 조합해 수만 장 라이브러리에서도 프레임 저하 없이 애플 기본 「사진」 앱과 같은 조작감을 구현했습니다.
+  - 사진 앱 저장은 읽기 권한 없이 `.addOnly` 만 요청하고 `shouldMoveFile = false` 로 복사해, 사진 앱에 저장한 뒤에도 같은 화면에서 이어서 AirDrop · 파일 앱 저장을 할 수 있게 했습니다.
+- **확인**
+  - Rust 코드는 변경하지 않았으며, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets` (`photoorg-ios` 경고 0), `cargo test -p photoorg-ios -p photoorg-core` (43건 통과: core 38 · ios 5, 실패 0), `cargo check -p photoorg-app --no-default-features` 통과 확인.
+  - `Info.plist` · `PrivacyInfo.xcprivacy` XML 파싱 검증 및 `ios/` 전체 36개 Swift 파일 정적 감사(괄호 · import · 심볼 참조 · 네트워크 코드 0) 수행.
+  - `LibraryStoreTests.swift` 에 내보내기 파일 수집/숨김 파일 제외/정렬 · 고아 임시 폴더 정리 · `GridLayoutMetrics` · `DragSelectionSession`(정/역방향 · 되돌리기 · 일괄 해제 · 기존 선택 보존) · `AutoScrollSpeed` · 선택 모드 유지 단위 테스트 6건 추가(기존 내보내기 테스트에도 실파일 스테이징 및 시트 종료 정리 검증 보강).
+  - 이 환경(Linux)에는 macOS · Xcode · iOS 시뮬레이터 · 실기기가 없어 `xcodebuild test`, 실제 iPhone/iPad 터치 드래그 감각, 56개 파일 실기기 Share Sheet / Files / Photos 저장은 직접 실행하지 못했습니다 (PR 시 macOS CI `ios.yml` · `ios-app-store.yml` 및 TestFlight 실기기 검증 필요).
+- **남은 점**
+  - PR 오픈 후 macOS CI(`ios.yml` · `ios-app-store.yml`)에서 `LoupeTests` 전체 통과 및 Release 아카이브 확인, 이후 TestFlight / 실기기에서 대용량 56장 내보내기(공유 · 파일 앱 · 사진 앱)와 드래그 다중 선택 손맛 확인.
 
 ### 1.0.0 — SD 카드 가져오기 Shift 다중 선택 · 초기화면 4단계 셀렉 순서 튜토리얼 가이드 (11-28, #38)
 

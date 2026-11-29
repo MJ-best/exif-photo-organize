@@ -383,8 +383,17 @@ actor MockPhotoEngine: PhotoEngineProtocol {
         onProgress: @Sendable @escaping (Int, Int) -> Void
     ) async throws -> LoupeExportResult {
         try guardReady()
-        onProgress(ids.count, ids.count)
-        return LoupeExportResult(files: ids.count, fromRaw: 0, bytes: Int64(ids.count) * 2_000_000, skipped: [], cancelled: false)
+        let dirURL = URL(fileURLWithPath: destDir, isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        var writtenBytes: Int64 = 0
+        for (idx, id) in ids.enumerated() {
+            let fileName = String(format: "IMG_%04d.jpg", Int(id))
+            let fileURL = dirURL.appendingPathComponent(fileName)
+            try sampleJpegData.write(to: fileURL, options: .atomic)
+            writtenBytes += Int64(sampleJpegData.count)
+            onProgress(idx + 1, ids.count)
+        }
+        return LoupeExportResult(files: ids.count, fromRaw: 0, bytes: writtenBytes, skipped: [], cancelled: false)
     }
 
     func cancelExport() async {}
