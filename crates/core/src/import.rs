@@ -35,6 +35,8 @@ pub struct ImportOptions {
     /// If not empty, RAW files go into this sub folder of the destination folder.
     pub raw_subfolder: String,
     pub include_videos: bool,
+    /// Import only JPEG photos (skip RAW and other still formats). Videos still follow `include_videos`.
+    pub jpeg_only: bool,
     /// fsync and re-read every copied file to verify its checksum.
     pub verify: bool,
     /// Copy existing `.xmp` sidecars along with the photos.
@@ -48,8 +50,22 @@ impl Default for ImportOptions {
             file_template: "{orig}".to_string(),
             raw_subfolder: String::new(),
             include_videos: true,
+            jpeg_only: false,
             verify: true,
             copy_sidecars: true,
+        }
+    }
+}
+
+impl ImportOptions {
+    /// Whether a file of `kind` should be imported under these options.
+    pub fn includes(&self, kind: FileKind) -> bool {
+        if kind.is_video() {
+            self.include_videos
+        } else if self.jpeg_only {
+            kind == FileKind::Jpeg
+        } else {
+            true
         }
     }
 }
@@ -100,6 +116,27 @@ impl SourceGroup {
     pub fn quick_key(&self, f: &SourceFile) -> String {
         format!("{}|{}|{}", f.name.to_lowercase(), f.size, self.captured_ms())
     }
+    /// Files in this group that match `opts`.
+    pub fn included_files<'a>(&'a self, opts: &'a ImportOptions) -> impl Iterator<Item = &'a SourceFile> + 'a {
+        self.files.iter().filter(move |f| opts.includes(f.kind))
+    }
+    pub fn has_included_files(&self, opts: &ImportOptions) -> bool {
+        self.included_files(opts).next().is_some()
+    }
+    pub fn formats_for(&self, opts: &ImportOptions) -> u8 {
+        self.included_files(opts).fold(0, |a, f| a | f.kind.format_flag())
+    }
+    /// True when this group has at least one file matching `opts` and all matching files are already in the catalog.
+    pub fn is_imported_for(&self, opts: &ImportOptions) -> bool {
+        let mut any = false;
+        for f in self.included_files(opts) {
+            any = true;
+            if f.existing.is_none() {
+                return false;
+            }
+        }
+        any
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -121,6 +158,8 @@ pub struct ScanSummary {
     pub new_bytes: u64,
     pub videos: usize,
     pub raw_pairs: usize,
+    /// Non-video groups skipped because `jpeg_only` is enabled and they have no JPEG file.
+    pub skipped_non_jpeg: usize,
     pub first: Option<chrono::NaiveDateTime>,
     pub last: Option<chrono::NaiveDateTime>,
     pub cameras: Vec<(String, usize)>,
@@ -128,24 +167,37 @@ pub struct ScanSummary {
 
 impl ScanResult {
     pub fn summary(&self, include_videos: bool) -> ScanSummary {
-        let mut s = ScanSummary { groups: self.groups.len(), ..Default::default() };
+        self.summary_for(&ImportOptions { include_videos, ..Default::default() })
+    }
+
+    pub fn summary_for(&self, opts: &ImportOptions) -> ScanSummary {
+        let mut s = ScanSummary::default();
         let mut cams: BTreeMap<String, usize> = BTreeMap::new();
         for g in &self.groups {
             if g.is_video() {
                 s.videos += 1;
-                if !include_videos {
+                if !opts.include_videos {
                     continue;
                 }
             }
-            if g.is_imported() {
+            let included: Vec<&SourceFile> = g.included_files(opts).collect();
+            if included.is_empty() {
+                if opts.jpeg_only && !g.is_video() {
+                    s.skipped_non_jpeg += 1;
+                }
+                continue;
+            }
+            s.groups += 1;
+            if included.iter().all(|f| f.existing.is_some()) {
                 s.imported_groups += 1;
                 continue;
             }
             s.new_groups += 1;
-            if g.formats() & crate::media::formats::RAW != 0 && g.files.len() > 1 {
+            let fmt = included.iter().fold(0u8, |a, f| a | f.kind.format_flag());
+            if fmt & crate::media::formats::RAW != 0 && included.len() > 1 {
                 s.raw_pairs += 1;
             }
-            for f in g.files.iter().filter(|f| f.existing.is_none()) {
+            for f in included.into_iter().filter(|f| f.existing.is_none()) {
                 s.new_files += 1;
                 s.new_bytes += f.size;
             }
@@ -387,12 +439,13 @@ fn plan(
     let mut reserved: HashSet<PathBuf> = HashSet::new();
     let mut stems = DirStems::default();
     for (gi, g) in scan.groups.iter().enumerate() {
-        let new: Vec<&SourceFile> =
-            g.files.iter().filter(|f| f.existing.is_none() && (opts.include_videos || !f.kind.is_video())).collect();
+        let included: Vec<&SourceFile> = g.included_files(opts).collect();
+        if included.is_empty() {
+            continue;
+        }
+        let new: Vec<&SourceFile> = included.iter().copied().filter(|f| f.existing.is_none()).collect();
         if new.is_empty() {
-            if g.is_imported() {
-                duplicates += 1;
-            }
+            duplicates += 1;
             continue;
         }
         let fmt_new = new.iter().fold(0u8, |a, f| a | f.kind.format_flag());
@@ -1735,5 +1788,65 @@ mod tests {
         let idx = lib.catalog().unwrap().load_index().unwrap();
         assert_eq!(idx.assets.len(), 1);
         assert_eq!(idx.assets[0].formats, crate::media::formats::RAW | crate::media::formats::JPEG);
+    }
+
+    #[test]
+    fn jpeg_only_import_and_later_raw_attach() {
+        let card = tempfile::tempdir().unwrap();
+        let jpg_bytes = jpeg("Canon EOS R6", "2026:10:15 11:00:00");
+        let raw_bytes = raw("Canon EOS R6", "2026:10:15 11:00:00");
+        let raw_only_bytes = raw("Canon EOS R6", "2026:10:15 11:01:00");
+        std::fs::write(card.path().join("IMG_0001.JPG"), &jpg_bytes).unwrap();
+        std::fs::write(card.path().join("IMG_0001.CR2"), &raw_bytes).unwrap();
+        std::fs::write(card.path().join("IMG_0002.CR2"), &raw_only_bytes).unwrap();
+
+        let libdir = tempfile::tempdir().unwrap();
+        let lib = Library::open(libdir.path()).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, _rx) = crossbeam_channel::unbounded();
+
+        let mut scan = scan_source(card.path(), true, &cancel, &|_, _| {}).unwrap();
+        mark_existing(&mut scan, &lib.catalog().unwrap()).unwrap();
+
+        let jpeg_opts = ImportOptions { jpeg_only: true, ..Default::default() };
+        let s = scan.summary_for(&jpeg_opts);
+        assert_eq!(s.groups, 1);
+        assert_eq!(s.new_groups, 1);
+        assert_eq!(s.new_files, 1);
+        assert_eq!(s.new_bytes, jpg_bytes.len() as u64);
+        assert_eq!(s.raw_pairs, 0);
+        assert_eq!(s.skipped_non_jpeg, 1);
+
+        // Import with jpeg_only: only IMG_0001.JPG is copied, IMG_0002.CR2 is skipped.
+        let sum = run_import(&lib, &scan, &jpeg_opts, &tx, cancel.clone()).unwrap();
+        assert_eq!(sum.assets_added, 1);
+        assert_eq!(sum.files_copied, 1);
+        assert_eq!(sum.bytes_copied, jpg_bytes.len() as u64);
+        assert_eq!(sum.duplicates, 0);
+        assert!(lib.root.join("2026/2026-10-15/IMG_0001.JPG").is_file());
+        assert!(!lib.root.join("2026/2026-10-15/IMG_0001.CR2").exists());
+        assert!(!lib.root.join("2026/2026-10-15/IMG_0002.CR2").exists());
+
+        // Re-scan: under jpeg_only, IMG_0001 is already imported and nothing is new.
+        let mut scan2 = scan_source(card.path(), true, &cancel, &|_, _| {}).unwrap();
+        mark_existing(&mut scan2, &lib.catalog().unwrap()).unwrap();
+        let s2 = scan2.summary_for(&jpeg_opts);
+        assert_eq!(s2.new_groups, 0);
+        assert_eq!(s2.imported_groups, 1);
+        assert_eq!(s2.skipped_non_jpeg, 1);
+
+        // Turn off jpeg_only: IMG_0001.CR2 attaches to the existing asset, and IMG_0002.CR2 is added.
+        let full_opts = ImportOptions::default();
+        let s_full = scan2.summary_for(&full_opts);
+        assert_eq!(s_full.new_groups, 2);
+        assert_eq!(s_full.new_files, 2);
+        let sum2 = run_import(&lib, &scan2, &full_opts, &tx, cancel).unwrap();
+        assert_eq!(sum2.assets_updated, 1);
+        assert_eq!(sum2.assets_added, 1);
+        assert_eq!(sum2.files_copied, 2);
+        let idx = lib.catalog().unwrap().load_index().unwrap();
+        assert_eq!(idx.assets.len(), 2);
+        let first = idx.assets.iter().find(|a| a.name == "IMG_0001").unwrap();
+        assert_eq!(first.formats, crate::media::formats::RAW | crate::media::formats::JPEG);
     }
 }

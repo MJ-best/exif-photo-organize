@@ -139,6 +139,7 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 | 0.7.5 | 11-24 | #35 #36 | iOS 첫 실행 3단계 온보딩 · 빈 화면 재설계 · 견본 사진 5장 체험 모드 · 버전 0.7.5 상향 |
 | — | 11-28 | #37 | iOS 내보내기 빈 공유 시트 수정 · 파일/사진 앱 직접 저장 · 아이폰 사진 앱 스타일 드래그 다중 선택 |
 | 1.0.0 | 11-28 | #38 | 데스크톱: SD 카드 가져오기 Shift+클릭 범위 다중 선택 · 초기화면 4단계 셀렉 순서 튜토리얼 가이드 |
+| — | 12-03 | — | 전 플랫폼(데스크톱 · CLI · Android · iOS): 가져오기 "JPEG만 가져오기" 옵션 추가 |
 
 ---
 
@@ -805,5 +806,32 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
   - `bash -n ios/Scripts/ios-appstore.sh` 문법 검증 통과.
   - 사용자 로컬 Mac(Xcode 27.2 · iOS SDK 27.2)에서 동일한 `TEAM_ID` 자동 감지 + `CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates` 아카이브 및 `.ipa` 익스포트 성공 확인.
   - PR CI(`ios-app-store` dry-run · `ios`) 통과 확인 예정.
+
+### 가져오기 "JPEG만 가져오기" 옵션 (12-03)
+
+- **요청**
+  - "사진을 JPEG만 가져오는 옵션이 있으면 좋겠어. 지금은 RAW+JPEG만 있어서 너무 용량많고 오래걸려"
+- **반영**
+  - **코어 (`crates/core/src/import.rs`)**:
+    - `ImportOptions` 에 `jpeg_only: bool` (기본값 `false`, `#[serde(default)]` 하위 호환) 및 `ImportOptions::includes(FileKind)` 추가. `jpeg_only` 가 켜지면 사진 중 `FileKind::Jpeg` 만 가져오고 RAW 등은 건너뛰며, 동영상은 기존 `include_videos` 옵션을 그대로 따름.
+    - `SourceGroup` 에 옵션별 헬퍼(`included_files`, `has_included_files`, `formats_for`, `is_imported_for`), `ScanSummary` 에 `skipped_non_jpeg`, `ScanResult::summary_for(&ImportOptions)` 추가. `plan()` 도 옵션에 맞는 파일만 계획하고 제외된 RAW 단독 항목은 중복으로 세지 않음.
+    - JPEG만 먼저 가져온 뒤 나중에 옵션을 끄고 다시 가져오면 기존 `attach_to` 흐름을 통해 같은 사진에 RAW만 짝으로 붙음 (별점 · 픽 · 거절 유지).
+  - **데스크톱 (`crates/app/src/views/import.rs`, `app.rs`, `views/mod.rs`)**:
+    - 가져오기 옵션 바에 **JPEG만 가져오기** 스위치 추가(설정 자동 저장). 좁은 창(960px)에서도 겹치지 않도록 `horizontal_wrapped` 와 동적 스트립 높이를 적용했고, 켜면 *RAW는 ‘RAW’ 하위 폴더에* 스위치를 비활성화하며 저장 경로 예시도 `.JPG` 만 표시.
+    - 스위치를 켜고 끌 때 재스캔 없이 즉시 요약(새 항목 수 · 용량 · `JPEG 없음 N개 제외`), 선택 용량, 그리드 표시(RAW 단독 숨김 · 배지 `JPEG` · 호버 파일 목록)가 갱신됨.
+  - **CLI (`crates/cli/src/main.rs`)**: `photoorg scan` · `photoorg import` 에 `--jpeg-only` 플래그 추가.
+  - **Android (`crates/android/src/lib.rs`, `android/app/.../ImportScreen.kt`, `AppViewModel.kt`, `App.kt`)**: `scan(..., jpeg_only)` · `import_scanned()` 연동 및 가져오기 준비 화면에 **JPEG만 가져오기** 토글 추가.
+  - **iOS (`crates/ios/src/lib.rs`, `ios/Loupe/.../ImportSheetView.swift`, `ImportCoordinator.swift`, `RustPhotoEngine.swift`, `PhotoEngineProtocol.swift`, `MockPhotoEngine.swift`, `StoreTypes.swift`)**: `scan_directory(..., jpeg_only)` · `import_scanned()`(여유 공간 사전 검사 포함) 연동 및 가져오기 시트에 **JPEG만 가져오기** 토글 추가.
+  - `README.md` 의 SD 카드 가져오기 옵션 표와 CLI 사용법 갱신.
+- **결정과 이유**
+  - 스캔 자체는 카드 전체를 훑되 `summary_for` / `plan` / 그리드에서 `ImportOptions` 로 거르는 방식을 택했습니다. 덕분에 데스크톱에서 스위치를 켜고 끌 때 재스캔 없이 즉시 용량 절감 효과를 비교할 수 있고, RAW+JPEG 쌍에서 JPEG에 빠진 EXIF(렌즈 등)를 RAW에서 보완하는 기존 장점도 유지됩니다.
+  - "JPEG만 가져오기" 상태에서 RAW 단독 사진은 `skipped_non_jpeg` 로 집계해 요약에 `JPEG 없음 N개 제외` 로 알려 주어, 왜 항목 수가 줄었는지 바로 이해할 수 있게 했습니다.
+- **확인**
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets` (수정한 코드 경고 0), `cargo test --workspace` (95건 통과, `import::tests::jpeg_only_import_and_later_raw_attach` 추가), `cargo test -p photoorg-app --no-default-features` (10건 통과).
+  - Linux Xvfb + `xdotool` 로 실제 `photo-organize` 앱을 띄워 창 폭 **960 · 1200 · 1600** 에서 `JPEG만 가져오기` 끔/켬 스크린샷 6장을 직접 검수해 글자 겹침 · 잘림 없음, 용량/배지/RAW 단독 제외 반영 확인.
+  - `cd android && ./gradlew :app:testDebugUnitTest` (UniFFI Kotlin 바인딩 생성 + Robolectric 단위 테스트) 통과.
+  - 이 환경(Linux)에서는 macOS 샌드박스 · 실물 SD 카드 · iOS Xcode 빌드(`xcodebuild test`) 및 실기기는 직접 확인하지 못했습니다.
+- **남은 점**
+  - iOS 변경분은 PR 시 macOS CI(`ios.yml`)에서 `LoupeTests` 통과 확인 필요.
 
 

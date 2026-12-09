@@ -32,8 +32,8 @@ struct ImportSheetView: View {
                     }
                     .frame(maxHeight: .infinity)
 
-                case let .ready(info, includeVideos, freeBytes):
-                    readyContent(info: info, includeVideos: includeVideos, freeBytes: freeBytes)
+                case let .ready(info, includeVideos, jpegOnly, freeBytes):
+                    readyContent(info: info, includeVideos: includeVideos, jpegOnly: jpegOnly, freeBytes: freeBytes)
 
                 case let .copying(status, label):
                     copyingContent(status: status, label: label)
@@ -202,7 +202,7 @@ struct ImportSheetView: View {
         }
     }
 
-    private func readyContent(info: LoupeScanInfo, includeVideos: Bool, freeBytes: Int64) -> some View {
+    private func readyContent(info: LoupeScanInfo, includeVideos: Bool, jpegOnly: Bool, freeBytes: Int64) -> some View {
         let lowSpace = freeBytes >= 0 && info.newBytes > freeBytes
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -229,6 +229,12 @@ struct ImportSheetView: View {
             }
             .padding(14)
             .background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
+
+            Toggle("JPEG만 가져오기", isOn: Binding(
+                get: { jpegOnly },
+                set: { importer.setJpegOnly($0) }
+            ))
+            .tint(palette.accent)
 
             Toggle("동영상 함께 가져오기", isOn: Binding(
                 get: { includeVideos },

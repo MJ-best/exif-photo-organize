@@ -203,7 +203,7 @@ class ScreensTest {
         // A real card is scanned into an empty library, so every photo on it is new.
         val info = if (card != null) {
             val empty = Files.createTempDirectory("photoorg-import").toFile()
-            PhotoLibrary.open(File(empty, "Library").path).scan(CARD_LABEL, Demo.folder(card), Demo.opener, true)
+            PhotoLibrary.open(File(empty, "Library").path).scan(CARD_LABEL, Demo.folder(card), Demo.opener, true, false)
         } else {
             ScanInfo(
                 label = "SanDisk SD 카드 · DCIM", photos = 412, newPhotos = 386, newFiles = 771,
@@ -267,6 +267,7 @@ private object NoViewerActions : ViewerActions {
 private object NoImportActions : ImportActions {
     override fun pick() {}
     override fun includeVideos(on: Boolean) {}
+    override fun jpegOnly(on: Boolean) {}
     override fun start() {}
     override fun cancel() {}
     override fun close() {}

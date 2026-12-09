@@ -37,7 +37,7 @@ final class ImportCoordinator {
         sheetPresented = true
     }
 
-    func scanCardFolder(url: URL, includeVideos: Bool = true) {
+    func scanCardFolder(url: URL, includeVideos: Bool = true, jpegOnly: Bool = false) {
         guard let engine = engineProvider() else { return }
         lastImportURL = url
         let access = SecurityScopedAccess(url: url)
@@ -49,11 +49,11 @@ final class ImportCoordinator {
         importTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let info = try await engine.scanDirectory(path: url.path, label: label, includeVideos: includeVideos)
+                let info = try await engine.scanDirectory(path: url.path, label: label, includeVideos: includeVideos, jpegOnly: jpegOnly)
                 guard !Task.isCancelled else { return }
                 let destURL = URL(fileURLWithPath: engine.rootPath)
                 let freeBytes = BookmarkStore.availableCapacityBytes(at: destURL)
-                self.phase = .ready(info: info, includeVideos: includeVideos, freeBytes: freeBytes)
+                self.phase = .ready(info: info, includeVideos: includeVideos, jpegOnly: jpegOnly, freeBytes: freeBytes)
             } catch {
                 guard !Task.isCancelled else { return }
                 let mapped = Self.mapError(error)
@@ -63,13 +63,31 @@ final class ImportCoordinator {
     }
 
     func setIncludeVideos(_ includeVideos: Bool) {
+        let jpegOnly: Bool
+        if case let .ready(_, _, currentJpegOnly, _) = phase {
+            jpegOnly = currentJpegOnly
+        } else {
+            jpegOnly = false
+        }
         if let url = lastImportURL {
-            scanCardFolder(url: url, includeVideos: includeVideos)
+            scanCardFolder(url: url, includeVideos: includeVideos, jpegOnly: jpegOnly)
+        }
+    }
+
+    func setJpegOnly(_ jpegOnly: Bool) {
+        let includeVideos: Bool
+        if case let .ready(_, currentIncludeVideos, _, _) = phase {
+            includeVideos = currentIncludeVideos
+        } else {
+            includeVideos = true
+        }
+        if let url = lastImportURL {
+            scanCardFolder(url: url, includeVideos: includeVideos, jpegOnly: jpegOnly)
         }
     }
 
     func startImport() {
-        guard let engine = engineProvider(), case let .ready(info, _, freeBytes) = phase else { return }
+        guard let engine = engineProvider(), case let .ready(info, _, _, freeBytes) = phase else { return }
         phase = .copying(
             status: LoupeImportStatus(filesDone: 0, filesTotal: info.newFiles, bytesDone: 0, bytesTotal: info.newBytes, current: ""),
             label: info.label

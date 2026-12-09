@@ -15,11 +15,13 @@ const HELP: &str = "photoorg — EXIF 기반 사진 정리 도구 (CLI)
 사용법:
   photoorg volumes                          연결된 SD 카드(DCIM 폴더가 있는 볼륨) 목록
   photoorg info <파일>...                   EXIF 메타데이터와 내장 미리보기 정보 출력
-  photoorg scan <원본폴더> [라이브러리]     가져오기 전 미리보기 (새 사진/중복 개수)
+  photoorg scan <원본폴더> [라이브러리] [--jpeg-only]
+                                            가져오기 전 미리보기 (새 사진/중복 개수)
   photoorg import <원본폴더> <라이브러리> [옵션]
         --folders <템플릿>    폴더 구조 (기본: {YYYY}/{YYYY}-{MM}-{DD})
         --names <템플릿>      파일 이름 (기본: {orig})
         --raw-subfolder <이름> RAW 파일을 하위 폴더로 분리 (예: RAW)
+        --jpeg-only           RAW 등은 건너뛰고 JPEG만 가져오기
         --no-videos           동영상 제외
         --no-verify           복사 후 체크섬 검증 생략
   photoorg list <라이브러리> [필터]
@@ -85,18 +87,30 @@ fn run() -> Result<()> {
             }
         }
         "scan" => {
-            let src = PathBuf::from(rest.first().context("원본 폴더가 필요합니다")?);
+            let jpeg_only = rest.iter().any(|a| a == "--jpeg-only");
+            let pos: Vec<&String> = rest.iter().filter(|a| !a.starts_with("--")).collect();
+            let src = PathBuf::from(pos.first().context("원본 폴더가 필요합니다")?);
             let cancel = AtomicBool::new(false);
             let mut scan = import::scan_source(&src, true, &cancel, &|d, t| eprint!("\r메타데이터 읽는 중 {d}/{t}"))?;
             eprintln!();
-            if let Some(lib) = rest.get(1) {
+            if let Some(lib) = pos.get(1) {
                 let lib = Library::open(&PathBuf::from(lib))?;
                 import::mark_existing(&mut scan, &lib.catalog()?)?;
             }
-            let s = scan.summary(true);
+            let opts = ImportOptions { jpeg_only, ..Default::default() };
+            let s = scan.summary_for(&opts);
             println!(
-                "항목 {}개 (새 항목 {}, 이미 가져옴 {}, RAW+JPEG {}, 동영상 {})",
-                s.groups, s.new_groups, s.imported_groups, s.raw_pairs, s.videos
+                "항목 {}개 (새 항목 {}, 이미 가져옴 {}, RAW+JPEG {}, 동영상 {}{})",
+                s.groups,
+                s.new_groups,
+                s.imported_groups,
+                s.raw_pairs,
+                s.videos,
+                if s.skipped_non_jpeg > 0 {
+                    format!(", JPEG 없음 제외 {}", s.skipped_non_jpeg)
+                } else {
+                    String::new()
+                }
             );
             println!("새 파일 {}개, {}", s.new_files, fmt::bytes(s.new_bytes));
             if let (Some(a), Some(b)) = (s.first, s.last) {
@@ -119,6 +133,7 @@ fn run() -> Result<()> {
             if let Some(v) = arg_value(rest, "--raw-subfolder") {
                 opts.raw_subfolder = v;
             }
+            opts.jpeg_only = rest.iter().any(|a| a == "--jpeg-only");
             opts.include_videos = !rest.iter().any(|a| a == "--no-videos");
             opts.verify = !rest.iter().any(|a| a == "--no-verify");
             let cancel = Arc::new(AtomicBool::new(false));

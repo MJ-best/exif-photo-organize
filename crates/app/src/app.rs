@@ -985,7 +985,7 @@ impl PhotoApp {
                             if let Some(st) = &self.lib {
                                 let _ = import::mark_existing(&mut scan, &st.catalog);
                             }
-                            sess.summary = Some(scan.summary(self.cfg.import.include_videos));
+                            sess.summary = Some(scan.summary_for(&self.cfg.import));
                             let items: Vec<SourceItem> = scan
                                 .groups
                                 .iter()
@@ -1112,7 +1112,7 @@ impl PhotoApp {
                 if let (Some(st), Some(scan)) = (&self.lib, &sess.scan) {
                     let mut s: ScanResult = (**scan).clone();
                     let _ = import::mark_existing(&mut s, &st.catalog);
-                    sess.summary = Some(s.summary(self.cfg.import.include_videos));
+                    sess.summary = Some(s.summary_for(&self.cfg.import));
                     sess.scan = Some(Arc::new(s));
                 }
                 sess.sel.clear();
@@ -1173,7 +1173,8 @@ impl PhotoApp {
                     });
                     if select_all {
                         if let Some(scan) = &sess.scan {
-                            sess.sel.select_all(&sess.visible, |i| !scan.groups[i].is_imported());
+                            let opts = &self.cfg.import;
+                            sess.sel.select_all(&sess.visible, |i| !scan.groups[i].is_imported_for(opts));
                         }
                     } else if esc && !sess.sel.is_empty() {
                         sess.sel.clear();

@@ -268,7 +268,7 @@ final class LibraryStore {
             activeLibraryAccess = nil
 
             let sampleEngine = try engineFactory(sampleLibURL.path)
-            _ = try await sampleEngine.scanDirectory(path: sampleURL.path, label: "견본 사진", includeVideos: false)
+            _ = try await sampleEngine.scanDirectory(path: sampleURL.path, label: "견본 사진", includeVideos: false, jpegOnly: false)
             _ = try await sampleEngine.importScanned(availableBytes: -1) { _ in }
 
             activeView = .all

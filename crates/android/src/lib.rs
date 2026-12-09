@@ -219,7 +219,7 @@ struct State {
     catalog: Catalog,
     index: LibraryIndex,
     report: Option<Report>,
-    scan: Option<ScanResult>,
+    scan: Option<(ScanResult, ImportOptions)>,
 }
 
 #[derive(uniffi::Object)]
@@ -629,6 +629,7 @@ impl PhotoLibrary {
         files: Vec<SourceEntry>,
         opener: Box<dyn FileOpener>,
         include_videos: bool,
+        jpeg_only: bool,
     ) -> Res<ScanInfo> {
         self.cancel_import.store(false, Ordering::Relaxed);
         let root = PathBuf::from("/source").join(sanitize_label(&label));
@@ -648,7 +649,8 @@ impl PhotoLibrary {
             let st = self.state();
             import::mark_existing(&mut scan, &st.catalog)?;
         }
-        let s = scan.summary(include_videos);
+        let opts = ImportOptions { include_videos, jpeg_only, ..Default::default() };
+        let s = scan.summary_for(&opts);
         let info = ScanInfo {
             label: scan.label.clone(),
             photos: s.groups as i32,
@@ -662,7 +664,7 @@ impl PhotoLibrary {
             cameras: s.cameras.iter().map(|(c, n)| format!("{c} · {}장", format::count(*n))).collect(),
             errors: scan.errors.clone(),
         };
-        self.state().scan = Some(scan);
+        self.state().scan = Some((scan, opts));
         Ok(info)
     }
 
@@ -670,9 +672,8 @@ impl PhotoLibrary {
     /// thumbnails. Blocks until done; [`Self::cancel_import`] stops it (photos already copied
     /// stay).
     pub fn import_scanned(&self, listener: Box<dyn ImportListener>) -> Res<ImportResult> {
-        let scan = self.state().scan.take().ok_or_else(|| fail("먼저 카드를 살펴보세요"))?;
+        let (scan, opts) = self.state().scan.take().ok_or_else(|| fail("먼저 카드를 살펴보세요"))?;
         self.cancel_import.store(false, Ordering::Relaxed);
-        let opts = ImportOptions { include_videos: true, ..Default::default() };
         let (tx, rx) = import::channel();
         let summary = std::thread::scope(|s| {
             let forward = s.spawn(move || {

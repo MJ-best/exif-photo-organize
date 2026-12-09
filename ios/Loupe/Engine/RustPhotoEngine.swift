@@ -196,9 +196,9 @@ final class RustPhotoEngine: PhotoEngineProtocol, @unchecked Sendable {
 
     // MARK: - Import, Analysis & Export
 
-    func scanDirectory(path: String, label: String, includeVideos: Bool) async throws -> LoupeScanInfo {
+    func scanDirectory(path: String, label: String, includeVideos: Bool, jpegOnly: Bool) async throws -> LoupeScanInfo {
         let raw = try await runThrowing(on: heavyQueue) {
-            try self.lib.scanDirectory(path: path, label: label, includeVideos: includeVideos)
+            try self.lib.scanDirectory(path: path, label: label, includeVideos: includeVideos, jpegOnly: jpegOnly)
         }
         return LoupeScanInfo(
             label: raw.label,

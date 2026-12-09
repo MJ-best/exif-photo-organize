@@ -176,6 +176,7 @@ cargo build --release -p photoorg-app
 |---|---|
 | **폴더 구조** | `연도/날짜` (2026/2026-11-01, 기본) · `연/월/일` · `연도/날짜/카메라` · `카메라/연도/날짜` · `연도/월` |
 | **파일 이름** | 원본 이름 유지 (기본) · `20261101_142530_IMG_0001` · `2026-11-01_IMG_0001` |
+| **JPEG만 가져오기** | 켜면 용량이 큰 RAW 파일은 건너뛰고 JPEG만 빠르게 가져옵니다. 나중에 끄고 다시 가져오면 기존 사진에 RAW만 짝으로 붙일 수 있습니다. |
 | **RAW 는 'RAW' 하위 폴더에** | 켜면 RAW 파일만 `…/2026-11-01/RAW/` 로 따로 모읍니다. 앱 안에서는 여전히 JPEG 와 한 장으로 묶입니다. |
 | **동영상 포함** | MP4·MOV 등도 날짜별로 함께 정리합니다. |
 | **복사 후 체크섬 검증** | 디스크에 기록을 확정(fsync)한 뒤 다시 읽어 체크섬을 비교합니다. 권장. |
@@ -741,8 +742,8 @@ Apple 공증을 받지 않은 앱이라 생기는 메시지입니다 (무엇이 
 
 ```bash
 photoorg volumes                                         # 연결된 SD 카드 목록
-photoorg scan   /Volumes/EOS_DIGITAL /Volumes/HDD/Photos  # 가져오기 전 미리보기 (새 사진·중복 수)
-photoorg import /Volumes/EOS_DIGITAL /Volumes/HDD/Photos --raw-subfolder RAW
+photoorg scan   /Volumes/EOS_DIGITAL /Volumes/HDD/Photos  # 가져오기 전 미리보기 (새 사진·중복 수, --jpeg-only 지원)
+photoorg import /Volumes/EOS_DIGITAL /Volumes/HDD/Photos --raw-subfolder RAW  # --jpeg-only 로 JPEG만 가져오기
         # --folders "{YYYY}/{MM}/{DD}"  --names "{YYYY}{MM}{DD}_{orig}"  --no-videos  --no-verify
 photoorg list   /Volumes/HDD/Photos --camera r5 --lens 85 --iso 100-800 --focal 35-85 --aperture 1.2-2.8 --min-rating 4 --format raw+jpeg
 photoorg stats  /Volumes/HDD/Photos                       # 카메라 · 렌즈 · ISO · 별점 통계
