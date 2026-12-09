@@ -500,4 +500,35 @@ final class LibraryStoreTests: XCTestCase {
         store.clearSelection()
         XCTAssertFalse(store.isSelectionMode)
     }
+
+    func testImportJpegOnlyToggleUpdatesReadyPhase() async {
+        let (store, _) = makeStore(sampleCount: 2)
+        await store.bootstrap()
+
+        let dummyFolder = FileManager.default.temporaryDirectory
+        store.importer.scanCardFolder(url: dummyFolder, includeVideos: false, jpegOnly: false)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        guard case let .ready(fullInfo, includeVideosBefore, jpegOnlyBefore, _) = store.importer.phase else {
+            XCTFail("Expected ImportCoordinator to reach .ready")
+            return
+        }
+        XCTAssertFalse(includeVideosBefore)
+        XCTAssertFalse(jpegOnlyBefore)
+        XCTAssertEqual(fullInfo.rawPairs, 12)
+        XCTAssertEqual(fullInfo.newFiles, 24)
+
+        store.importer.setJpegOnly(true)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        guard case let .ready(jpegInfo, includeVideosAfter, jpegOnlyAfter, _) = store.importer.phase else {
+            XCTFail("Expected ImportCoordinator to remain in .ready after toggling jpegOnly")
+            return
+        }
+        XCTAssertFalse(includeVideosAfter)
+        XCTAssertTrue(jpegOnlyAfter)
+        XCTAssertEqual(jpegInfo.rawPairs, 0)
+        XCTAssertEqual(jpegInfo.newFiles, 12)
+        XCTAssertLessThan(jpegInfo.newBytes, fullInfo.newBytes)
+    }
 }

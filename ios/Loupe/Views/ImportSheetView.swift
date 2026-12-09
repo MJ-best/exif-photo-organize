@@ -230,11 +230,17 @@ struct ImportSheetView: View {
             .padding(14)
             .background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
 
-            Toggle("JPEG만 가져오기", isOn: Binding(
-                get: { jpegOnly },
-                set: { importer.setJpegOnly($0) }
-            ))
-            .tint(palette.accent)
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("JPEG만 가져오기", isOn: Binding(
+                    get: { jpegOnly },
+                    set: { importer.setJpegOnly($0) }
+                ))
+                .tint(palette.accent)
+                Text("RAW 파일은 건너뛰고 JPEG만 빠르게 가져옵니다. 나중에 끄면 RAW만 짝으로 붙일 수 있습니다.")
+                    .font(.caption)
+                    .foregroundStyle(palette.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Toggle("동영상 함께 가져오기", isOn: Binding(
                 get: { includeVideos },
@@ -253,13 +259,23 @@ struct ImportSheetView: View {
             Button {
                 importer.startImport()
             } label: {
-                Text(info.newPhotos > 0 ? "새 사진 \(LoupeFormat.count(info.newPhotos))장 가져오기" : "모두 이미 가져온 사진입니다")
+                Text(importButtonTitle(info: info, jpegOnly: jpegOnly))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .tint(palette.accent)
             .disabled(info.newPhotos == 0 || lowSpace)
         }
+    }
+
+    private func importButtonTitle(info: LoupeScanInfo, jpegOnly: Bool) -> String {
+        if info.newPhotos > 0 {
+            return "새 사진 \(LoupeFormat.count(info.newPhotos))장 가져오기"
+        }
+        if info.photos == 0 {
+            return jpegOnly ? "가져올 JPEG 사진이 없습니다" : "가져올 사진이 없습니다"
+        }
+        return "모두 이미 가져온 사진입니다"
     }
 
     private func copyingContent(status: LoupeImportStatus, label: String) -> some View {
@@ -303,6 +319,11 @@ struct ImportSheetView: View {
             Text("새 사진 \(result.added)장 · 중복 건너뜀 \(result.duplicates)장 · \(LoupeFormat.bytes(result.bytes))")
                 .font(.subheadline)
                 .foregroundStyle(palette.text2)
+            if result.updated > 0 {
+                Text("이미 있던 \(result.updated)장에 짝(RAW/JPEG) 파일을 추가했습니다.")
+                    .font(.caption)
+                    .foregroundStyle(palette.text2)
+            }
             if !result.failures.isEmpty {
                 Text("실패 \(result.failures.count)건: \(result.failures.first ?? "")")
                     .font(.caption)
