@@ -280,16 +280,16 @@ actor MockPhotoEngine: PhotoEngineProtocol {
         revisionCounter += 1
     }
 
-    func scanDirectory(path: String, label: String, includeVideos: Bool) async throws -> LoupeScanInfo {
+    func scanDirectory(path: String, label: String, includeVideos: Bool, jpegOnly: Bool) async throws -> LoupeScanInfo {
         try guardReady()
         return LoupeScanInfo(
             label: label.isEmpty ? "SD_CARD" : label,
             photos: 24,
             newPhotos: 12,
-            newFiles: 24,
-            newBytes: 360 * 1024 * 1024,
+            newFiles: jpegOnly ? 12 : 24,
+            newBytes: (jpegOnly ? 60 : 360) * 1024 * 1024,
             videos: includeVideos ? 2 : 0,
-            rawPairs: 12,
+            rawPairs: jpegOnly ? 0 : 12,
             firstMs: 1_763_683_200_000,
             lastMs: 1_763_690_400_000,
             cameras: ["Canon EOS R6 Mark II · 12장"],

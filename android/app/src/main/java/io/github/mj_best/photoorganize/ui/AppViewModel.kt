@@ -57,7 +57,7 @@ data class LibraryUi(
 sealed interface ImportUi {
     data object Idle : ImportUi
     data object Listing : ImportUi
-    data class Ready(val info: ScanInfo, val includeVideos: Boolean, val freeBytes: Long) : ImportUi
+    data class Ready(val info: ScanInfo, val includeVideos: Boolean, val freeBytes: Long, val jpegOnly: Boolean = false) : ImportUi
     data class Copying(val status: ImportStatus, val label: String) : ImportUi
     data class Done(val result: ImportResult) : ImportUi
     data class Failed(val message: String) : ImportUi
@@ -318,7 +318,7 @@ class AppViewModel(
         refresh()
     }
 
-    fun cardPicked(tree: Uri, includeVideos: Boolean = true) {
+    fun cardPicked(tree: Uri, includeVideos: Boolean = true, jpegOnly: Boolean = false) {
         val l = lib ?: return
         lastTree = tree
         importUi = ImportUi.Listing
@@ -326,18 +326,24 @@ class AppViewModel(
             val res = withContext(io) {
                 runCatching {
                     val listing = reader.list(tree) { !isActive }
-                    l.scan(listing.label, listing.files, reader.opener(), includeVideos)
+                    l.scan(listing.label, listing.files, reader.opener(), includeVideos, jpegOnly)
                 }
             }
             importUi = res.fold(
-                { ImportUi.Ready(it, includeVideos, freeBytes()) },
+                { ImportUi.Ready(it, includeVideos, freeBytes(), jpegOnly) },
                 { ImportUi.Failed("카드를 읽지 못했습니다: ${errorText(it)}") },
             )
         }
     }
 
     fun includeVideos(on: Boolean) {
-        lastTree?.let { cardPicked(it, on) }
+        val jpegOnly = (importUi as? ImportUi.Ready)?.jpegOnly ?: false
+        lastTree?.let { cardPicked(it, on, jpegOnly) }
+    }
+
+    fun jpegOnly(on: Boolean) {
+        val includeVideos = (importUi as? ImportUi.Ready)?.includeVideos ?: true
+        lastTree?.let { cardPicked(it, includeVideos, on) }
     }
 
     fun startImport() {

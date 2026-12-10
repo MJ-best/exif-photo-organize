@@ -52,6 +52,7 @@ import io.github.mj_best.photoorganize.R
 interface ImportActions {
     fun pick()
     fun includeVideos(on: Boolean)
+    fun jpegOnly(on: Boolean)
     fun start()
     fun cancel()
     fun close()
@@ -169,6 +170,17 @@ private fun Ready(state: ImportUi.Ready, act: ImportActions) {
         if (i.rawPairs > 0) Text("RAW+JPEG ${Fmt.count(i.rawPairs)}쌍은 한 장으로 묶어요", color = p.text3, fontSize = 13.sp)
         if (already > 0) Text("이미 가져온 ${Fmt.count(already)}장은 건너뜁니다", color = p.text3, fontSize = 13.sp)
         i.cameras.take(4).forEach { Text(it, color = p.text3, fontSize = 13.sp) }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.panel).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("JPEG만 가져오기", color = p.text, modifier = Modifier.weight(1f))
+        Switch(
+            checked = state.jpegOnly,
+            onCheckedChange = act::jpegOnly,
+            colors = SwitchDefaults.colors(checkedTrackColor = p.accent),
+        )
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.panel).padding(horizontal = 16.dp, vertical = 8.dp),

@@ -439,7 +439,7 @@ pub struct PhotoLibrary {
     index: RwLock<IndexState>,
     catalog: Mutex<Option<Catalog>>,
     thumbs: Mutex<Option<ThumbStore>>,
-    scan: Mutex<Option<ScanResult>>,
+    scan: Mutex<Option<(ScanResult, ImportOptions)>>,
     settings: RwLock<Settings>,
     ops: OpBarrier,
     revision: AtomicI64,
@@ -1043,7 +1043,7 @@ impl PhotoLibrary {
 
     /// Scan an SD card / USB-C external drive / local folder chosen via iOS `UIDocumentPicker`.
     /// Caller must hold `startAccessingSecurityScopedResource()` on `path` until import finishes.
-    pub fn scan_directory(&self, path: String, label: String, include_videos: bool) -> Res<ScanInfo> {
+    pub fn scan_directory(&self, path: String, label: String, include_videos: bool, jpeg_only: bool) -> Res<ScanInfo> {
         let _op = self.try_enter_op()?;
         let root = PathBuf::from(&path);
         if !root.exists() {
@@ -1074,7 +1074,8 @@ impl PhotoLibrary {
             };
             import::mark_existing(&mut scan, cat)?;
         }
-        let s = scan.summary(include_videos);
+        let opts = ImportOptions { include_videos, jpeg_only, ..Default::default() };
+        let s = scan.summary_for(&opts);
         let info = ScanInfo {
             label: scan.label.clone(),
             photos: s.groups as i32,
@@ -1088,7 +1089,7 @@ impl PhotoLibrary {
             cameras: s.cameras.iter().map(|(c, n)| format!("{c} · {}장", format::count(*n))).collect(),
             errors: scan.errors.clone(),
         };
-        *self.scan_guard() = Some(scan);
+        *self.scan_guard() = Some((scan, opts));
         Ok(info)
     }
 
@@ -1097,22 +1098,21 @@ impl PhotoLibrary {
     /// (pass `-1` if unknown to skip the preflight check).
     pub fn import_scanned(&self, available_bytes: i64, listener: Box<dyn ImportListener>) -> Res<ImportResult> {
         let _op = self.try_enter_op()?;
-        let scan = self
+        let (scan, opts) = self
             .scan_guard()
             .take()
             .ok_or_else(|| PhotoError::NotFound { detail: "먼저 카드나 폴더를 선택해 주세요".into() })?;
-        let summary_before = scan.summary(true);
+        let summary_before = scan.summary_for(&opts);
         let needed = summary_before.new_bytes as i64;
         // 5% headroom capped at 256 MB for catalog + thumbnails + atomic write buffers.
         let margin = (needed / 20).min(256 * 1024 * 1024);
         let required = needed.saturating_add(margin);
         if available_bytes >= 0 && required > available_bytes {
             // Put the scan back so the user can retry after freeing space.
-            *self.scan_guard() = Some(scan);
+            *self.scan_guard() = Some((scan, opts));
             return Err(PhotoError::InsufficientStorage { required_bytes: required, available_bytes });
         }
         self.cancel_import.store(false, Ordering::Relaxed);
-        let opts = ImportOptions { include_videos: true, ..Default::default() };
         let (tx, rx) = import::channel();
         let summary = std::thread::scope(|s| {
             let forward = s.spawn(move || {
@@ -1360,7 +1360,7 @@ impl PhotoLibrary {
         self.thumbs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn scan_guard(&self) -> MutexGuard<'_, Option<ScanResult>> {
+    fn scan_guard(&self) -> MutexGuard<'_, Option<(ScanResult, ImportOptions)>> {
         self.scan.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -1463,7 +1463,7 @@ mod tests {
         write_sample_jpeg(&card.join("IMG_0002.JPG"), 2);
 
         let lib = PhotoLibrary::open(lib_dir.display().to_string()).unwrap();
-        let scan = lib.scan_directory(card.display().to_string(), "TEST_SD".into(), true).unwrap();
+        let scan = lib.scan_directory(card.display().to_string(), "TEST_SD".into(), true, false).unwrap();
         assert_eq!(scan.new_photos, 2);
 
         // Preflight storage check rejects insufficient space cleanly with structured error.
@@ -1524,7 +1524,7 @@ mod tests {
         write_sample_jpeg(&card.join("IMG_0100.JPG"), 10);
 
         let lib = PhotoLibrary::open(lib_dir.display().to_string()).unwrap();
-        lib.scan_directory(card.display().to_string(), "SD".into(), true).unwrap();
+        lib.scan_directory(card.display().to_string(), "SD".into(), true, false).unwrap();
         lib.import_scanned(-1, Box::new(CountImport(Arc::new(AtomicUsize::new(0))))).unwrap();
 
         let snap = lib.snapshot(LibraryView::All).unwrap();
@@ -1583,7 +1583,7 @@ mod tests {
         write_sample_jpeg(&card.join("IMG_0003.JPG"), 3);
 
         let lib = PhotoLibrary::open(lib_dir.display().to_string()).unwrap();
-        lib.scan_directory(card.display().to_string(), "SD".into(), true).unwrap();
+        lib.scan_directory(card.display().to_string(), "SD".into(), true, false).unwrap();
         lib.import_scanned(-1, Box::new(CountImport(Arc::new(AtomicUsize::new(0))))).unwrap();
 
         let ids = lib.snapshot(LibraryView::All).unwrap().ids;
@@ -1621,7 +1621,7 @@ mod tests {
         }
 
         let lib = PhotoLibrary::open(lib_dir.display().to_string()).unwrap();
-        lib.scan_directory(card.display().to_string(), "SD".into(), true).unwrap();
+        lib.scan_directory(card.display().to_string(), "SD".into(), true, false).unwrap();
         lib.import_scanned(-1, Box::new(CountImport(Arc::new(AtomicUsize::new(0))))).unwrap();
 
         // Start background analysis and call suspend concurrently; suspend must drain cleanly.
@@ -1657,7 +1657,7 @@ mod tests {
         }
 
         let lib = PhotoLibrary::open(lib_dir.display().to_string()).unwrap();
-        lib.scan_directory(card.display().to_string(), "SD".into(), true).unwrap();
+        lib.scan_directory(card.display().to_string(), "SD".into(), true, false).unwrap();
         lib.import_scanned(-1, Box::new(CountImport(Arc::new(AtomicUsize::new(0))))).unwrap();
         let ids = lib.snapshot(LibraryView::All).unwrap().ids;
 
@@ -1686,5 +1686,44 @@ mod tests {
         assert_eq!(final_snap.counts.picked, 3);
         assert_eq!(final_snap.counts.rejected, 3);
         assert_eq!(final_snap.counts.rated, 6);
+    }
+
+    #[test]
+    fn jpeg_only_scan_and_import_skips_raw() {
+        let tmp = tempfile::tempdir().unwrap();
+        let card = tmp.path().join("card");
+        let lib_dir = tmp.path().join("lib");
+        std::fs::create_dir_all(&card).unwrap();
+        write_sample_jpeg(&card.join("IMG_2001.JPG"), 1);
+        // Minimal TIFF-like RAW file larger than JPEG to verify byte savings and filtering.
+        let mut fake_raw = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+        fake_raw.resize(256 * 1024, 0);
+        std::fs::write(card.join("IMG_2001.CR2"), &fake_raw).unwrap();
+        std::fs::write(card.join("IMG_2002.CR2"), &fake_raw).unwrap();
+        let jpg_size = std::fs::metadata(card.join("IMG_2001.JPG")).unwrap().len() as i64;
+
+        let lib = PhotoLibrary::open(lib_dir.display().to_string()).unwrap();
+
+        let full = lib.scan_directory(card.display().to_string(), "SD".into(), true, false).unwrap();
+        assert_eq!(full.new_photos, 2);
+        assert_eq!(full.new_files, 3);
+        assert_eq!(full.raw_pairs, 1);
+        assert!(full.new_bytes > 500 * 1024);
+
+        let jpeg_only = lib.scan_directory(card.display().to_string(), "SD".into(), true, true).unwrap();
+        assert_eq!(jpeg_only.photos, 1);
+        assert_eq!(jpeg_only.new_photos, 1);
+        assert_eq!(jpeg_only.new_files, 1);
+        assert_eq!(jpeg_only.raw_pairs, 0);
+        assert_eq!(jpeg_only.new_bytes, jpg_size);
+
+        let res = lib.import_scanned(10 * 1024 * 1024, Box::new(CountImport(Arc::new(AtomicUsize::new(0))))).unwrap();
+        assert_eq!(res.added, 1);
+        assert_eq!(res.bytes, jpg_size);
+
+        let snap = lib.snapshot(LibraryView::All).unwrap();
+        assert_eq!(snap.ids.len(), 1);
+        let batch = lib.photos_batch(snap.ids).unwrap();
+        assert!(batch[0].jpeg && !batch[0].raw);
     }
 }

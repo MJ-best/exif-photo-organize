@@ -108,6 +108,7 @@ final class LibraryStore {
         suppressAutoOnboarding: Bool = false,
         thermalMonitor: ThermalBudgetMonitor? = nil,
         idleTimer: IdleTimerManager? = nil,
+        photoLibrary: any PhotoLibrarySourceProtocol = SystemPhotoLibrarySource.shared,
         learnDebounceNanoseconds: UInt64 = 1_200_000_000,
         engineFactory: @escaping @Sendable (String) throws -> any PhotoEngineProtocol
     ) {
@@ -138,6 +139,7 @@ final class LibraryStore {
 
         self.importer = ImportCoordinator(
             engineProvider: { storeBox.store?.engine },
+            photoLibrary: photoLibrary,
             onImportCompleted: {
                 guard let store = storeBox.store else { return }
                 store.hasDismissedAnalysisNextStep = false
@@ -178,6 +180,7 @@ final class LibraryStore {
 
     func bootstrap() async {
         exporter.cleanupOrphanedTempDirectories()
+        importer.cleanupOrphanedTempDirectories()
 
         if let existing = engine {
             await configureAndLoad(engine: existing, external: false, name: "LOUPE", sampleMode: false)
@@ -268,7 +271,7 @@ final class LibraryStore {
             activeLibraryAccess = nil
 
             let sampleEngine = try engineFactory(sampleLibURL.path)
-            _ = try await sampleEngine.scanDirectory(path: sampleURL.path, label: "견본 사진", includeVideos: false)
+            _ = try await sampleEngine.scanDirectory(path: sampleURL.path, label: "견본 사진", includeVideos: false, jpegOnly: false)
             _ = try await sampleEngine.importScanned(availableBytes: -1) { _ in }
 
             activeView = .all

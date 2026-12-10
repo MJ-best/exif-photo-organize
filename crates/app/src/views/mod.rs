@@ -713,9 +713,9 @@ impl PhotoApp {
         };
         let mut stem = "IMG_0001".to_string();
         if let Some(sess) = &self.import {
-            if let Some(g) =
-                sess.scan.as_ref().and_then(|s| s.groups.iter().find(|g| !g.is_imported() && !g.is_video()))
-            {
+            if let Some(g) = sess.scan.as_ref().and_then(|s| {
+                s.groups.iter().find(|g| g.has_included_files(o) && !g.is_imported_for(o) && !g.is_video())
+            }) {
                 m = g.meta.clone();
                 stem = g.stem.clone();
             }
@@ -723,6 +723,9 @@ impl PhotoApp {
         let dir = template::render(&o.folder_template, &m, None, &stem);
         let name = template::render(&o.file_template, &m, None, &stem);
         let root = self.lib.as_ref().map(|l| l.lib.name()).unwrap_or_default();
+        if o.jpeg_only {
+            return format!("{root}/{dir}/{name}.JPG");
+        }
         let raw =
             if o.raw_subfolder.trim().is_empty() { String::new() } else { format!("{}/", o.raw_subfolder.trim()) };
         format!("{root}/{dir}/{name}.JPG   ·   {root}/{dir}/{raw}{name}.RAW")

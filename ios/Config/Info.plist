@@ -28,6 +28,8 @@
     <true/>
     <key>UIFileSharingEnabled</key>
     <true/>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>사진 앱의 앨범과 카메라롤 사진을 불러와 온디바이스 AI 셀렉(B컷·A컷 분석)과 정리·내보내기를 하기 위해 필요합니다.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>고른 사진을 iPhone 및 iPad 사진 앱(앨범)에 저장하기 위해 필요합니다.</string>
     <key>UIApplicationSceneManifest</key>

@@ -61,6 +61,7 @@ fun PhotoOrganizeApp(vm: AppViewModel) {
         object : ImportActions {
             override fun pick() = pickCard.launch(null)
             override fun includeVideos(on: Boolean) = vm.includeVideos(on)
+            override fun jpegOnly(on: Boolean) = vm.jpegOnly(on)
             override fun start() = vm.startImport()
             override fun cancel() = vm.cancelImport()
             override fun close() = vm.closeImport()

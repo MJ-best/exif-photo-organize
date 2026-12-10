@@ -111,7 +111,7 @@ object Demo {
     /** A library with these photos imported and looked at by the culling assistant. */
     fun library(root: File, card: List<SourceEntry>, label: String = "EOS_DIGITAL"): PhotoLibrary {
         val lib = PhotoLibrary.open(root.path)
-        lib.scan(label, card, opener, true)
+        lib.scan(label, card, opener, true, false)
         lib.importScanned(object : ImportListener {
             override fun progress(status: ImportStatus) {}
         })

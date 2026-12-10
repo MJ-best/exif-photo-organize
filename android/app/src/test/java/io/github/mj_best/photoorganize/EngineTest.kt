@@ -30,7 +30,7 @@ class EngineTest {
         val lib = PhotoLibrary.open(File(tmp.root, "Library").path)
         assertEquals(0, lib.counts().all)
 
-        val info = lib.scan("EOS_DIGITAL", card, Demo.opener, true)
+        val info = lib.scan("EOS_DIGITAL", card, Demo.opener, true, false)
         assertEquals(12, info.newPhotos)
         assertEquals(12, info.newFiles)
         assertTrue(info.newBytes > 0)
@@ -49,7 +49,7 @@ class EngineTest {
         assertTrue(lib.preview(photos[0].id, 800).size > 1000)
 
         // Again: nothing new.
-        assertEquals(0, lib.scan("EOS_DIGITAL", card, Demo.opener, true).newPhotos)
+        assertEquals(0, lib.scan("EOS_DIGITAL", card, Demo.opener, true, false).newPhotos)
 
         lib.setRating(listOf(photos[0].id), 5)
         lib.setFlag(listOf(photos[1].id, photos[2].id), -1)

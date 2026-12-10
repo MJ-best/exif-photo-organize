@@ -99,7 +99,7 @@ struct OnboardingView: View {
                         .font(.title3.weight(.bold))
                         .foregroundStyle(palette.text)
                         .multilineTextAlignment(.center)
-                    Text("복잡한 설정 없이 SD 카드에서 바로 A컷만 골라내세요.")
+                    Text("사진 앱 앨범이나 SD 카드에서 바로 A컷만 골라내세요.")
                         .font(.subheadline)
                         .foregroundStyle(palette.text2)
                         .multilineTextAlignment(.center)
@@ -108,8 +108,8 @@ struct OnboardingView: View {
                 VStack(spacing: 10) {
                     stepCard(
                         number: "1",
-                        title: "SD 카드 연결 · 가져오기",
-                        detail: "USB-C 카드 리더를 꽂으면 날짜별로 복사하고 RAW+JPEG를 한 장으로 묶습니다."
+                        title: "사진 앱 앨범 · SD 카드 가져오기",
+                        detail: "기존 갤러리의 앨범이나 USB-C SD 카드에서 날짜별로 정리하고 RAW+JPEG를 한 장으로 묶습니다."
                     )
                     stepCard(
                         number: "2",

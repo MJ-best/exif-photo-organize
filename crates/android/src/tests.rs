@@ -77,7 +77,7 @@ fn import_rate_analyse_and_delete_from_a_listed_card() {
     assert_eq!(lib.counts(), Counts::default());
 
     // Scan: three new photos; the text file is ignored.
-    let info = lib.scan("EOS_DIGITAL".into(), entries.clone(), Box::new(PathOpener), true).unwrap();
+    let info = lib.scan("EOS_DIGITAL".into(), entries.clone(), Box::new(PathOpener), true, false).unwrap();
     assert_eq!((info.photos, info.new_photos, info.new_files), (3, 3, 3));
     assert!(info.new_bytes > 0);
     assert!(info.first_ms.is_some() && info.first_ms < info.last_ms);
@@ -103,7 +103,7 @@ fn import_rate_analyse_and_delete_from_a_listed_card() {
     assert_eq!(img.width().max(img.height()), 400);
 
     // The same card again: nothing new.
-    let again = lib.scan("EOS_DIGITAL".into(), entries, Box::new(PathOpener), true).unwrap();
+    let again = lib.scan("EOS_DIGITAL".into(), entries, Box::new(PathOpener), true, false).unwrap();
     assert_eq!(again.new_photos, 0);
 
     // Decisions.

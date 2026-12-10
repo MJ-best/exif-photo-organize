@@ -236,6 +236,7 @@ impl PhotoApp {
         // Options / progress strip.
         let strip_h = match sess.phase {
             ImportPhase::Running => 74.0,
+            _ if full.width() < 880.0 => 122.0,
             _ => 96.0,
         };
         let strip = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), strip_h));
@@ -312,16 +313,20 @@ impl PhotoApp {
                         });
                 });
                 sui.add_space(4.0);
-                sui.horizontal(|ui| {
-                    let mut raw_sub = !opts.raw_subfolder.is_empty();
-                    if widgets::switch(ui, &mut raw_sub, "RAW는 ‘RAW’ 하위 폴더에", &pal).changed() {
-                        opts.raw_subfolder = if raw_sub { "RAW".into() } else { String::new() };
-                    }
-                    ui.add_space(12.0);
+                sui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    widgets::switch(ui, &mut opts.jpeg_only, "JPEG만 가져오기", &pal).on_hover_text(
+                        "RAW 파일은 건너뛰고 JPEG만 빠르게 가져옵니다. 나중에 끄면 RAW만 추가로 붙일 수 있습니다.",
+                    );
+                    ui.add_enabled_ui(!opts.jpeg_only, |ui| {
+                        let mut raw_sub = !opts.raw_subfolder.is_empty();
+                        if widgets::switch(ui, &mut raw_sub, "RAW는 ‘RAW’ 하위 폴더에", &pal).changed() {
+                            opts.raw_subfolder = if raw_sub { "RAW".into() } else { String::new() };
+                        }
+                    });
                     widgets::switch(ui, &mut opts.include_videos, "동영상 포함", &pal);
-                    ui.add_space(12.0);
                     widgets::switch(ui, &mut opts.verify, "복사 후 체크섬 검증", &pal);
-                    ui.add_space(12.0);
                     widgets::switch(ui, &mut self.cfg.eject_after_import, "완료 후 카드 추출", &pal);
                 });
                 sui.add_space(2.0);
@@ -335,6 +340,7 @@ impl PhotoApp {
                 );
                 if opts != self.cfg.import {
                     let videos_changed = opts.include_videos != self.cfg.import.include_videos;
+                    let jpeg_only_changed = opts.jpeg_only != self.cfg.import.jpeg_only;
                     self.cfg.import = opts;
                     self.cfg.save();
                     if videos_changed {
@@ -342,6 +348,20 @@ impl PhotoApp {
                             let (src, vol) = (s.source.clone(), s.volume.clone());
                             self.import = None;
                             self.start_scan(src, vol);
+                        }
+                    } else if jpeg_only_changed {
+                        if let Some(s) = &mut self.import {
+                            if let Some(scan) = &s.scan {
+                                let imp = &self.cfg.import;
+                                s.summary = Some(scan.summary_for(imp));
+                                s.sel.ids.retain(|&gi| {
+                                    scan.groups
+                                        .get(gi)
+                                        .is_some_and(|g| g.has_included_files(imp) && !g.is_imported_for(imp))
+                                });
+                                s.sel.anchor = None;
+                                s.sel.range_base = None;
+                            }
                         }
                     }
                 }
@@ -375,12 +395,13 @@ impl PhotoApp {
             let sel_bytes: u64 = if sel_n == 0 {
                 0
             } else {
+                let imp = &self.cfg.import;
                 sess.scan.as_ref().map_or(0, |scan| {
                     sess.sel
                         .ids
                         .iter()
                         .filter_map(|&gi| scan.groups.get(gi))
-                        .flat_map(|g| g.files.iter())
+                        .flat_map(|g| g.included_files(imp))
                         .filter(|f| f.existing.is_none())
                         .map(|f| f.size)
                         .sum()
@@ -452,6 +473,9 @@ impl PhotoApp {
                     if s.raw_pairs > 0 {
                         parts.push(format!("RAW+JPEG {}쌍", format::count(s.raw_pairs)));
                     }
+                    if s.skipped_non_jpeg > 0 {
+                        parts.push(format!("JPEG 없음 {}개 제외", format::count(s.skipped_non_jpeg)));
+                    }
                     if let (Some(a), Some(b)) = (s.first, s.last) {
                         parts.push(if a.date() == b.date() {
                             format::date_medium(a.date())
@@ -506,12 +530,17 @@ impl PhotoApp {
 
     fn import_grid(&mut self, ui: &mut Ui) {
         let pal = self.pal;
+        let import_opts = self.cfg.import.clone();
         let Some(sess) = &mut self.import else { return };
         let Some(scan) = sess.scan.clone() else { return };
         let modifiers = ui.input(|i| i.modifiers);
         // Visible items grouped by day.
-        sess.visible =
-            (0..scan.groups.len()).filter(|&i| !(sess.hide_imported && scan.groups[i].is_imported())).collect();
+        sess.visible = (0..scan.groups.len())
+            .filter(|&i| {
+                let g = &scan.groups[i];
+                g.has_included_files(&import_opts) && !(sess.hide_imported && g.is_imported_for(&import_opts))
+            })
+            .collect();
         let width = ui.available_width() - 4.0;
         let tile = 118.0;
         let gap = 6.0;
@@ -570,8 +599,10 @@ impl PhotoApp {
                             bold(14.0),
                             pal.text,
                         );
-                        let new_ids: Vec<usize> =
-                            (a..b).map(|i| sess.visible[i]).filter(|&gi| !scan.groups[gi].is_imported()).collect();
+                        let new_ids: Vec<usize> = (a..b)
+                            .map(|i| sess.visible[i])
+                            .filter(|&gi| !scan.groups[gi].is_imported_for(&import_opts))
+                            .collect();
                         let txt = format!("{}개 · 새 항목 {}개", b - a, new_ids.len());
                         let g = p.layout_no_wrap(format::date_long(d), bold(14.0), pal.text);
                         p.text(
@@ -602,6 +633,7 @@ impl PhotoApp {
                     for (col, vi) in (a..b).enumerate() {
                         let gi = sess.visible[vi];
                         let g = &scan.groups[gi];
+                        let imported = g.is_imported_for(&import_opts);
                         let rect = Rect::from_min_size(
                             pos2(o.x + pad + col as f32 * (tile + gap), o.y + ry),
                             egui::Vec2::splat(tile),
@@ -622,7 +654,7 @@ impl PhotoApp {
                         } else {
                             p.text(rect.center(), Align2::CENTER_CENTER, &g.stem, font(10.5), pal.text3);
                         }
-                        let fmt = g.formats();
+                        let fmt = g.formats_for(&import_opts);
                         let label = photoorg_core::media::formats::label(fmt);
                         widgets::badge(
                             &p,
@@ -636,7 +668,7 @@ impl PhotoApp {
                         if let Some(r) = g.meta.rating.filter(|r| *r > 0) {
                             widgets::paint_stars(&p, rect.left_bottom() + vec2(5.0, -5.0), r, 9.0, pal.star, true);
                         }
-                        if g.is_imported() {
+                        if imported {
                             p.rect_filled(rect, 6.0, Color32::from_black_alpha(130));
                             widgets::badge(
                                 &p,
@@ -651,8 +683,7 @@ impl PhotoApp {
                             new_hovered = Some(gi);
                         }
                         let sel = sess.sel.contains(gi);
-                        let in_preview =
-                            !g.is_imported() && preview_range.is_some_and(|(lo, hi, _)| vi >= lo && vi <= hi);
+                        let in_preview = !imported && preview_range.is_some_and(|(lo, hi, _)| vi >= lo && vi <= hi);
                         if sel {
                             p.rect_stroke(rect, 6.0, Stroke::new(3.0, pal.accent), StrokeKind::Inside);
                             let c = rect.right_bottom() - vec2(14.0, 14.0);
@@ -663,7 +694,7 @@ impl PhotoApp {
                                 Icon::Check,
                                 Color32::WHITE,
                             );
-                        } else if resp.hovered() && !g.is_imported() {
+                        } else if resp.hovered() && !imported {
                             p.rect_stroke(rect, 6.0, Stroke::new(1.5, pal.text3), StrokeKind::Inside);
                         }
                         if in_preview {
@@ -687,16 +718,16 @@ impl PhotoApp {
                                 );
                             }
                         }
-                        if modifiers.shift && anchor_gi == Some(gi) && !g.is_imported() {
+                        if modifiers.shift && anchor_gi == Some(gi) && !imported {
                             p.rect_stroke(rect.shrink(4.0), 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
                         }
                         let resp = resp.on_hover_text(format!(
                             "{}\n{}\n{}",
-                            g.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(" + "),
+                            g.included_files(&import_opts).map(|f| f.name.clone()).collect::<Vec<_>>().join(" + "),
                             g.meta.captured_at.map(format::datetime_ko).unwrap_or_default(),
                             g.meta.camera().unwrap_or_default()
                         ));
-                        if resp.clicked() && !g.is_imported() {
+                        if resp.clicked() && !imported {
                             clicked.push(gi);
                         }
                     }
@@ -712,11 +743,13 @@ impl PhotoApp {
             });
         sess.sel.hovered = new_hovered;
         for gi in clicked {
-            sess.sel.click(gi, &sess.visible, |i| !scan.groups[i].is_imported(), modifiers.shift);
+            sess.sel.click(gi, &sess.visible, |i| !scan.groups[i].is_imported_for(&import_opts), modifiers.shift);
         }
         if let Some((a, b)) = select_day {
-            let ids: Vec<usize> =
-                (a..b).map(|vi| sess.visible[vi]).filter(|&gi| !scan.groups[gi].is_imported()).collect();
+            let ids: Vec<usize> = (a..b)
+                .map(|vi| sess.visible[vi])
+                .filter(|&gi| !scan.groups[gi].is_imported_for(&import_opts))
+                .collect();
             sess.sel.toggle_day(&ids);
         }
     }

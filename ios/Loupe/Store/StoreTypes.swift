@@ -16,7 +16,16 @@ struct ViewerSession: Equatable, Identifiable, Sendable {
 enum ImportPhase: Equatable, Sendable {
     case idle
     case scanning(label: String)
-    case ready(info: LoupeScanInfo, includeVideos: Bool, freeBytes: Int64)
+    case ready(info: LoupeScanInfo, includeVideos: Bool, jpegOnly: Bool, freeBytes: Int64)
+    case loadingAlbums
+    case albumPicker(albums: [PhotoAlbumSummary], accessStatus: PhotoLibraryAccessStatus)
+    case photoAlbumReady(
+        album: PhotoAlbumSummary,
+        includeVideos: Bool,
+        jpegOnly: Bool,
+        limit: PhotoImportLimit,
+        freeBytes: Int64
+    )
     case copying(status: LoupeImportStatus, label: String)
     case done(LoupeImportResult)
     case failed(LoupeError)

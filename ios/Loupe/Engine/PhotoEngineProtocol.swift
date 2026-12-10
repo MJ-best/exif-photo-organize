@@ -351,7 +351,7 @@ protocol PhotoEngineProtocol: Sendable {
     func autoFrame(id: Int64, compose: Bool) async throws -> String
     func resetFraming(id: Int64) async throws
 
-    func scanDirectory(path: String, label: String, includeVideos: Bool) async throws -> LoupeScanInfo
+    func scanDirectory(path: String, label: String, includeVideos: Bool, jpegOnly: Bool) async throws -> LoupeScanInfo
     func importScanned(
         availableBytes: Int64,
         onProgress: @Sendable @escaping (LoupeImportStatus) -> Void
