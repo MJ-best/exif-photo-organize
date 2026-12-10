@@ -27,7 +27,7 @@ struct SidebarView: View {
                 Button {
                     store.openImport()
                 } label: {
-                    Label("SD 카드 · 폴더 가져오기", systemImage: "sdcard")
+                    Label("사진 가져오기 (앨범 · SD 카드)", systemImage: "square.and.arrow.down")
                         .foregroundStyle(palette.accent)
                 }
                 Button {

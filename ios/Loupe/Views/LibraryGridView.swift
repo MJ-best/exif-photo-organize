@@ -568,7 +568,7 @@ struct LibraryGridView: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(palette.text)
                     .multilineTextAlignment(.center)
-                Text("SD 카드에서 LOUPE 공간으로 복사하면 날짜 정리와 AI B컷 · A컷 분석이 자동으로 시작됩니다.")
+                Text("사진 앱 앨범이나 SD 카드에서 가져오면 날짜 정리와 AI B컷 · A컷 분석이 자동으로 시작됩니다.")
                     .font(.subheadline)
                     .foregroundStyle(palette.text2)
                     .multilineTextAlignment(.center)
@@ -576,9 +576,9 @@ struct LibraryGridView: View {
 
             // 3-step visual mini guide
             VStack(alignment: .leading, spacing: 10) {
-                emptyStepRow("1", "USB-C 카드 리더로 SD 카드 연결")
-                emptyStepRow("2", "파일 앱에서 카드 → DCIM 폴더 선택")
-                emptyStepRow("3", "AI가 찾은 B컷 후보 거르고 A컷 내보내기")
+                emptyStepRow("1", "사진 앱 앨범(카메라롤) 또는 SD 카드에서 가져오기")
+                emptyStepRow("2", "AI가 찾은 B컷 후보를 거르고 A컷 픽 · 별점 주기")
+                emptyStepRow("3", "고른 A컷만 사진 앱 · AirDrop · 파일로 내보내기")
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -590,7 +590,7 @@ struct LibraryGridView: View {
                 Button {
                     store.openImport()
                 } label: {
-                    Text("SD 카드 · 폴더에서 가져오기")
+                    Text("사진 가져오기 (앨범 · SD 카드)")
                         .font(.body.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)

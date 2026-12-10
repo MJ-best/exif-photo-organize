@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Loupe
 
@@ -15,7 +16,8 @@ final class LibraryStoreTests: XCTestCase {
         sampleCount: Int = 12,
         userDefaults: UserDefaults? = nil,
         suppressAutoOnboarding: Bool = true,
-        idleTimer: IdleTimerManager? = nil
+        idleTimer: IdleTimerManager? = nil,
+        photoLibrary: any PhotoLibrarySourceProtocol = SystemPhotoLibrarySource.shared
     ) -> (LibraryStore, MockPhotoEngine) {
         let mock = MockPhotoEngine(sampleCount: sampleCount)
         let store = LibraryStore(
@@ -23,6 +25,7 @@ final class LibraryStoreTests: XCTestCase {
             userDefaults: userDefaults ?? makeIsolatedDefaults(),
             suppressAutoOnboarding: suppressAutoOnboarding,
             idleTimer: idleTimer ?? IdleTimerManager(applyDisabled: { _ in }),
+            photoLibrary: photoLibrary,
             learnDebounceNanoseconds: 20_000_000,
             engineFactory: { _ in mock }
         )
@@ -530,5 +533,223 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(jpegInfo.rawPairs, 0)
         XCTAssertEqual(jpegInfo.newFiles, 12)
         XCTAssertLessThan(jpegInfo.newBytes, fullInfo.newBytes)
+    }
+
+    func testPhotoAlbumImportFlowStagesBatchesAndCleansTempFolder() async {
+        let album = PhotoAlbumSummary(
+            id: "album-jeju",
+            title: "제주도 출사",
+            kind: .userAlbum,
+            photoCount: 25,
+            videoCount: 2,
+            coverAssetID: nil
+        )
+        let mockPhotos = MockPhotoLibrarySource(
+            accessStatus: .authorized,
+            albums: [album],
+            assetIDsByAlbum: ["album-jeju": (1...25).map { "asset-\($0)" }],
+            skippedCloudOnlyPerBatch: 1,
+            skippedRawOnlyPerBatch: 0
+        )
+        let (store, _) = makeStore(sampleCount: 2, photoLibrary: mockPhotos)
+        await store.bootstrap()
+
+        // 1. Open album picker
+        store.importer.openPhotoAlbumPicker()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        guard case let .albumPicker(albums, access) = store.importer.phase else {
+            XCTFail("Expected .albumPicker, got \(store.importer.phase)")
+            return
+        }
+        XCTAssertEqual(access, .authorized)
+        XCTAssertEqual(albums, [album])
+
+        // 2. Select album & toggle JPEG-only + videos
+        store.importer.selectPhotoAlbum(album)
+        guard case let .photoAlbumReady(selected, includeVideos0, jpegOnly0, limit0, _) = store.importer.phase else {
+            XCTFail("Expected .photoAlbumReady")
+            return
+        }
+        XCTAssertEqual(selected.id, "album-jeju")
+        XCTAssertFalse(includeVideos0)
+        XCTAssertFalse(jpegOnly0)
+        XCTAssertEqual(limit0, .all)
+
+        store.importer.setPhotoAlbumJpegOnly(true)
+        store.importer.setPhotoAlbumIncludeVideos(true)
+        guard case let .photoAlbumReady(_, includeVideos1, jpegOnly1, _, _) = store.importer.phase else {
+            XCTFail("Expected .photoAlbumReady after toggling options")
+            return
+        }
+        XCTAssertTrue(includeVideos1)
+        XCTAssertTrue(jpegOnly1)
+
+        // 3. Run album import (25 assets -> 2 batches of 20 + 5)
+        store.importer.startPhotoAlbumImport()
+        try? await Task.sleep(nanoseconds: 160_000_000)
+
+        guard case let .done(result) = store.importer.phase else {
+            XCTFail("Expected .done after photo album import, got \(store.importer.phase)")
+            return
+        }
+        XCTAssertFalse(result.cancelled)
+        XCTAssertEqual(result.added, 24) // MockPhotoEngine returns 12 per batch * 2 batches
+        XCTAssertNotNil(store.importer.lastImportNote)
+        XCTAssertTrue(store.importer.lastImportNote?.contains("iCloud") ?? false)
+
+        // Verify staging directories were cleaned up
+        let remaining = (try? FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory,
+            includingPropertiesForKeys: nil
+        ))?.filter { $0.lastPathComponent.hasPrefix(ImportCoordinator.tempPhotosDirectoryPrefix) } ?? []
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testPhotoAlbumAccessDeniedShowsDeniedState() async {
+        let mockPhotos = MockPhotoLibrarySource(accessStatus: .denied, albums: [], assetIDsByAlbum: [:])
+        let (store, _) = makeStore(sampleCount: 2, photoLibrary: mockPhotos)
+        await store.bootstrap()
+
+        store.importer.openPhotoAlbumPicker()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        guard case let .albumPicker(albums, access) = store.importer.phase else {
+            XCTFail("Expected .albumPicker with .denied access")
+            return
+        }
+        XCTAssertEqual(access, .denied)
+        XCTAssertTrue(albums.isEmpty)
+    }
+
+    func testPhotoImageConverterAndLimitsWorkDeterministically() throws {
+        // Limit defaults
+        XCTAssertEqual(PhotoImportLimit.defaultLimit(for: 80), .all)
+        XCTAssertEqual(PhotoImportLimit.defaultLimit(for: 500), .recent100)
+        XCTAssertEqual(PhotoImportLimit.recent100.effectiveCount(for: 500), 100)
+        XCTAssertEqual(PhotoImportLimit.recent100.effectiveCount(for: 40), 40)
+
+        // Stem sanitization & collision avoidance
+        XCTAssertEqual(PhotoImageConverter.sanitizedStem("DCIM/IMG_0001.HEIC", fallback: "F"), "IMG_0001")
+        var used = Set<String>()
+        let s1 = PhotoImageConverter.allocateStem(preferredStem: "IMG_0001", assetID: "AAA111/L0/001", usedStems: &used)
+        let s2 = PhotoImageConverter.allocateStem(preferredStem: "img_0001", assetID: "BBB222/L0/001", usedStems: &used)
+        XCTAssertEqual(s1, "IMG_0001")
+        XCTAssertEqual(s2, "img_0001_BBB222")
+
+        // Real ImageIO conversion (PNG -> JPEG) and RAW skipping under jpegOnly
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("loupe-converter-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48))
+        let img = renderer.image { ctx in
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }
+        let pngURL = tmp.appendingPathComponent("sample.png")
+        try XCTUnwrap(img.pngData()).write(to: pngURL)
+
+        let jpgOut = tmp.appendingPathComponent("converted.jpg")
+        try PhotoImageConverter.convertToJPEGPreservingEXIF(sourceURL: pngURL, destinationURL: jpgOut)
+        let jpgData = try Data(contentsOf: jpgOut)
+        XCTAssertGreaterThan(jpgData.count, 100)
+        XCTAssertEqual(jpgData[0], 0xFF)
+        XCTAssertEqual(jpgData[1], 0xD8)
+
+        let rawURL = tmp.appendingPathComponent("IMG_9999.DNG")
+        try Data([0x49, 0x49, 0x2A, 0x00]).write(to: rawURL)
+        let stageDir = tmp.appendingPathComponent("stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+
+        let skipped = try PhotoImageConverter.stageLocalFile(
+            from: rawURL,
+            originalFilename: "IMG_9999.DNG",
+            into: stageDir,
+            stem: "IMG_9999",
+            isVideo: false,
+            jpegOnly: true
+        )
+        XCTAssertFalse(skipped)
+
+        let kept = try PhotoImageConverter.stageLocalFile(
+            from: rawURL,
+            originalFilename: "IMG_9999.DNG",
+            into: stageDir,
+            stem: "IMG_9999",
+            isVideo: false,
+            jpegOnly: false
+        )
+        XCTAssertTrue(kept)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stageDir.appendingPathComponent("IMG_9999.DNG").path))
+
+        // Orphan temp directory cleanup
+        let orphan = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(ImportCoordinator.tempPhotosDirectoryPrefix)orphan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+        let (store, _) = makeStore(sampleCount: 1)
+        store.importer.cleanupOrphanedTempDirectories()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+    }
+}
+
+private final class MockPhotoLibrarySource: PhotoLibrarySourceProtocol, @unchecked Sendable {
+    let accessStatus: PhotoLibraryAccessStatus
+    let albums: [PhotoAlbumSummary]
+    let assetIDsByAlbum: [String: [String]]
+    let skippedCloudOnlyPerBatch: Int
+    let skippedRawOnlyPerBatch: Int
+
+    init(
+        accessStatus: PhotoLibraryAccessStatus,
+        albums: [PhotoAlbumSummary],
+        assetIDsByAlbum: [String: [String]],
+        skippedCloudOnlyPerBatch: Int = 0,
+        skippedRawOnlyPerBatch: Int = 0
+    ) {
+        self.accessStatus = accessStatus
+        self.albums = albums
+        self.assetIDsByAlbum = assetIDsByAlbum
+        self.skippedCloudOnlyPerBatch = skippedCloudOnlyPerBatch
+        self.skippedRawOnlyPerBatch = skippedRawOnlyPerBatch
+    }
+
+    func currentReadAccessStatus() -> PhotoLibraryAccessStatus {
+        accessStatus
+    }
+
+    func requestReadAccess() async -> PhotoLibraryAccessStatus {
+        accessStatus
+    }
+
+    func fetchAlbums() async -> [PhotoAlbumSummary] {
+        albums
+    }
+
+    func fetchAssetIdentifiers(inAlbumID albumID: String, includeVideos: Bool, limit: Int?) async -> [String] {
+        let all = assetIDsByAlbum[albumID] ?? []
+        if let limit, limit > 0 {
+            return Array(all.prefix(limit))
+        }
+        return all
+    }
+
+    func stageAssets(
+        identifiers: [String],
+        into directory: URL,
+        includeVideos: Bool,
+        jpegOnly: Bool,
+        onAssetPrepared: @Sendable @escaping (Int, Int, String) -> Void
+    ) async throws -> PhotoStagingBatchResult {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (idx, id) in identifiers.enumerated() {
+            onAssetPrepared(idx + 1, identifiers.count, "\(id).JPG")
+        }
+        return PhotoStagingBatchResult(
+            stagedAssets: identifiers.count,
+            skippedCloudOnly: skippedCloudOnlyPerBatch,
+            skippedRawOnly: skippedRawOnlyPerBatch,
+            failures: []
+        )
     }
 }

@@ -149,7 +149,7 @@ final class SystemExportPresenter {
         }
     }
 
-    private static func topMostViewController() -> UIViewController? {
+    static func topMostViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let preferredScene =
             scenes.first(where: { $0.activationState == .foregroundActive })

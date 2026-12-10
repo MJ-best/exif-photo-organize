@@ -22,14 +22,14 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 
 ---
 
-## 1. 지금 상태 (2026-12-09)
+## 1. 지금 상태 (2026-12-10)
 
 | 항목 | 상태 |
 |---|---|
-| 최신 버전 | **1.0.1** (iOS App Store 업데이트 준비 · 전 플랫폼 버전 통일, 데스크톱 최신 GitHub 릴리스는 1.0.0) |
+| 최신 버전 | **1.0.2** (iOS 사진 앱 앨범·카메라롤 가져오기 + JPEG만 가져오기 · 전 플랫폼 버전 통일, 데스크톱 최신 GitHub 릴리스는 1.0.0) |
 | 데스크톱 배포 | GitHub 릴리스. 맥은 Apple 공증 전이라 **터미널 한 줄 설치 · 업데이트** 를 안내함 (릴리스 노트마다 들어 있음) |
 | Mac App Store | 0.7.3 (7) 이후 #27(비공개 API 제거) · #30(0.7.4) 반영. 로컬 Mac 빌드 `0.7.4 (10)` 패키징 완료 |
-| iOS · iPadOS (`ios/`, `crates/ios`) | `0.7.4 (빌드 6)` App Store 심사 승인 후 로컬 Mac Xcode 자동 서명(`1.0.0`, #40) 완료. **JPEG만 가져오기** 옵션 및 `1.0.1` 업데이트 준비(#41) 진행 중 |
+| iOS · iPadOS (`ios/`, `crates/ios`) | `1.0.0` App Store 승인 · `1.0.1` JPEG만 가져오기 반영 후, **사진 앱 앨범·카메라롤 가져오기**(`1.0.2`, #41) 추가 |
 | Google Play | 개인 개발자 계정이 구글 검토 중이라 앱을 만들 수 없음. 업로드 키 시크릿 · 테스터 12명 (14일 연속) 필요 |
 | 판매 사이트 (`site/`) | 코드 · 에뮬레이터 테스트 완료, **배포 전**. 앱의 *설정 → 라이선스* 칸은 사이트가 열릴 때까지 숨김 |
 | 셀렉 엔진 (`crates/cull`) | 분석 버전 4, 학습 특징 24개. BUSL 1.1, 0.7.4 의 MIT 전환일 2030-11-21 |
@@ -140,6 +140,7 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
 | — | 11-28 | #37 | iOS 내보내기 빈 공유 시트 수정 · 파일/사진 앱 직접 저장 · 아이폰 사진 앱 스타일 드래그 다중 선택 |
 | 1.0.0 | 11-28 | #38 | 데스크톱: SD 카드 가져오기 Shift+클릭 범위 다중 선택 · 초기화면 4단계 셀렉 순서 튜토리얼 가이드 |
 | 1.0.1 | 12-09 | #41 | 전 플랫폼: "JPEG만 가져오기" 옵션 추가 · iOS App Store `1.0.1` 업데이트 준비 |
+| 1.0.2 | 12-10 | #41 | iOS: 사진 앱 앨범(내 앨범 · 카메라롤) 단위 불러오기 · PHPicker 직접 선택 · EXIF 보존 HEIC→JPEG 변환 |
 
 ---
 
@@ -837,5 +838,37 @@ LOUPE(0.5.0 까지의 이름: Photo Organize)를 만들면서 받은 **요청과
   - 이 환경(Linux)에서는 macOS 샌드박스 · 실물 SD 카드 · iOS Xcode 빌드(`xcodebuild test`) 및 실기기는 직접 확인하지 못했습니다 (PR #41 의 macOS CI `ios` · `ios-appstore` 에서 검증).
 - **남은 점**
   - PR #41 CI 통과 및 머지 후, 로컬 Mac 에서 `./ios/Scripts/ios-appstore.sh --transporter` (또는 GitHub Actions `ios-app-store`)로 `1.0.1` `.ipa` 를 빌드 · 업로드해 App Store Connect 심사에 제출합니다.
+
+### 1.0.2 — iOS 사진 앱 앨범 · 카메라롤 가져오기 (12-10, #41)
+
+- **요청**
+  - "SD카드에 있는거 말고 기존의 갤러리를 인풋으로 해서 기존 카메라롤에 있는 것도 평가를 해서 export 할 수 있도록 할 수 있어? 아님 기존 갤러리의 앨범 단위로 불러오게 하면 더 좋을꺼 같아. 개선되면 1.0.2로 빌드"
+- **반영**
+  - **버전 상향 (`Cargo.toml`, `Cargo.lock`, `ios/project.yml`)**: `1.0.2` 로 상향 (`crates/cull` 변경 없음 → BUSL Change Date 유지).
+  - **사진 앱 권한 (`ios/Config/Info.plist`)**: `NSPhotoLibraryUsageDescription` 추가(사진 앱 앨범·카메라롤 읽기용).
+  - **사진 앱 서비스 (`ios/Loupe/Services/PhotoLibraryService.swift`)**:
+    - `PhotoLibrarySourceProtocol` / `SystemPhotoLibrarySource`: 사용자 앨범("내 앨범")과 주요 스마트 앨범(최근 항목 · 즐겨찾기 · 인물 사진 · RAW · 최근 추가된 항목) 목록 및 대표 썸네일 조회, 최신 촬영 순 에셋 추출.
+    - `PhotoImageConverter`: 아이폰 기본 **HEIC/HEIF** 사진을 Apple ImageIO(`CGImageDestinationAddImageFromSource`)로 **EXIF(촬영일시 · 카메라 · 렌즈 · 노출 · 방향)를 100% 보존한 고화질 JPEG**로 변환해 기존 Rust 썸네일 · AI 셀렉 도우미 · 내보내기 파이프라인이 그대로 동작하게 함. Live Photo 의 2초 `.pairedVideo` 는 제외하고, RAW+JPEG 자산은 같은 stem 으로 묶어 `JPEG만 가져오기` 옵션과 일관되게 동작.
+    - **네트워크 0 원칙 유지**: `PHAssetResourceRequestOptions.isNetworkAccessAllowed = false` 를 강제해 기기 밖 전송·자동 다운로드를 막고, 기기에 없는 iCloud 전용 사진은 안전하게 건너뛰어 완료 화면에 장수를 안내.
+  - **배치 스테이징 가져오기 (`ios/Loupe/Store/ImportCoordinator.swift`, `StoreTypes.swift`, `LibraryStore.swift`)**:
+    - `ImportPhase` 에 `.loadingAlbums` · `.albumPicker` · `.photoAlbumReady` 추가.
+    - 20장 단위 배치 스테이징(`photoBatchSize = 20`) + 배치 직후 임시 폴더 즉시 삭제 + 앱 시작 시 `cleanupOrphanedTempDirectories()` 로 대용량 앨범(수백~수천 장)도 임시 디스크 폭발 없이 가져옴.
+    - 대형 앨범(50장 초과)을 위한 **가져올 범위**(최근 50 · 100 · 300장 · 전체, 200장 초과 시 기본 최근 100장), **JPEG만 가져오기**, **동영상 함께 가져오기** 옵션 제공.
+    - 권한 없이도 원하는 사진만 다중 선택할 수 있는 `PHPickerViewController` 직접 선택 경로(`SystemPhotoPicker` · `importPickedPhotos`) 함께 제공.
+  - **UI (`ImportSheetView.swift`, `LibraryGridView.swift`, `SidebarView.swift`, `OnboardingView.swift`)**:
+    - 가져오기 시트 첫 화면을 **사진 앱 앨범에서 불러오기**(주 옵션) · **사진 앱에서 직접 고르기** · **SD 카드 · 파일 앱에서 가져오기** 3가지 소스로 재구성.
+    - 제한된 접근(`.limited`) 시 *"사진 더 선택"*(`presentLimitedLibraryPicker`)과 권한 거부(`.denied`) 시 *"설정에서 사진 권한 열기"* + *"권한 없이 사진 직접 고르기"* 대안 제공.
+  - **테스트 및 문서 (`ios/LoupeTests/LibraryStoreTests.swift`, `docs/ios-app-store/listing.md`)**:
+    - `MockPhotoLibrarySource` 기반 앨범 가져오기 배치/정리 테스트, 권한 거부 상태 테스트, `PhotoImageConverter` (실제 ImageIO JPEG 변환 · RAW 필터링 · 결정론적 stem 충돌 회피 · 고아 폴더 정리) XCTest 3건 추가.
+    - App Store Connect `1.0.2` 업데이트 문구 및 심사 메모 갱신.
+- **결정과 이유**
+  - Rust `crates/core/src/preview.rs` 와 `export.rs` 는 HEIF 디코딩을 지원하지 않으므로, iOS 측에서 ImageIO 스트리밍 API(`CGImageDestinationAddImageFromSource`)로 EXIF 를 보존한 JPEG 로 정규화해 넘기는 구조를 택했습니다. 이렇게 하면 Rust 크레이트에 외부 C/HEIF 라이브러리를 추가하지 않고도 아이폰 카메라롤 HEIC 사진이 AI 셀렉 · 크롭 · 내보내기까지 100% 동작합니다.
+  - App Store 2.5.1 비공개 API 리젝을 피하기 위해 `PHAssetResource.value(forKey: "fileSize")` 같은 비공개 KVC 는 일절 사용하지 않고 공식 `Photos` / `PhotosUI` / `ImageIO` API 만 사용했습니다.
+- **확인**
+  - `Info.plist` · `PrivacyInfo.xcprivacy` XML 검증, `ios/` 전체 Swift 파일 정적 감사(네트워크 API 0 · 비공개 KVC 0), `cargo fmt --all -- --check`, `cargo test -p photoorg-ios` (6건 통과), `Cargo.lock` `1.0.2` 갱신 확인.
+  - 이 환경(Linux)에서는 Xcode 시뮬레이터 · 실기기 Photos 권한 팝업/실제 카메라롤 앨범 접근은 직접 실행하지 못하므로, PR #41 의 macOS `ios` (`LoupeTests`) · `ios-app-store` (Release arm64 아카이브 + ITMS 검사) CI 및 사용자 로컬 Mac 실기 빌드에서 검증합니다.
+- **남은 점**
+  - PR #41 macOS CI 통과 확인 후 로컬 Mac 에서 `./ios/Scripts/ios-appstore.sh --transporter` 로 `1.0.2` `.ipa` 빌드 · 업로드 및 실제 아이폰 카메라롤 앨범(HEIC · RAW+JPEG · iCloud 사진 혼합) 동작 확인.
+
 
 

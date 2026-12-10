@@ -108,6 +108,7 @@ final class LibraryStore {
         suppressAutoOnboarding: Bool = false,
         thermalMonitor: ThermalBudgetMonitor? = nil,
         idleTimer: IdleTimerManager? = nil,
+        photoLibrary: any PhotoLibrarySourceProtocol = SystemPhotoLibrarySource.shared,
         learnDebounceNanoseconds: UInt64 = 1_200_000_000,
         engineFactory: @escaping @Sendable (String) throws -> any PhotoEngineProtocol
     ) {
@@ -138,6 +139,7 @@ final class LibraryStore {
 
         self.importer = ImportCoordinator(
             engineProvider: { storeBox.store?.engine },
+            photoLibrary: photoLibrary,
             onImportCompleted: {
                 guard let store = storeBox.store else { return }
                 store.hasDismissedAnalysisNextStep = false
@@ -178,6 +180,7 @@ final class LibraryStore {
 
     func bootstrap() async {
         exporter.cleanupOrphanedTempDirectories()
+        importer.cleanupOrphanedTempDirectories()
 
         if let existing = engine {
             await configureAndLoad(engine: existing, external: false, name: "LOUPE", sampleMode: false)
